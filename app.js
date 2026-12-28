@@ -28,9 +28,9 @@ async function prepCanvases(dataUrl){const im=await new Promise((ok,ko)=>{const 
  const mk=inv=>{const o=document.createElement('canvas');o.width=c.width;o.height=c.height;const ox=o.getContext('2d'),od=ox.createImageData(c.width,c.height);
   for(let i=0,j=0;i<od.data.length;i+=4,j++){let v=Math.max(0,Math.min(255,(g[j]-lo)*sc));if(inv)v=255-v;od.data[i]=od.data[i+1]=od.data[i+2]=v;od.data[i+3]=255}ox.putImageData(od,0,0);return o};
  return [mk(false),mk(true)]}
-export const pickKm=txt=>{const m=(txt.match(/\d{4,7}/g)||[]);return m.length?m.reduce((b,x)=>x.length>b.length?x:b):null};
+export const pickKm=txt=>{const m=(txt.match(/\d+(?:[.,]\d+)*/g)||[]).filter(t=>/^\d{4,7}$/.test(t));return m.length?m.reduce((b,x)=>x.length>b.length?x:b):null};
 async function ocrKm(dataUrl){const T=await loadTess(),cs=await prepCanvases(dataUrl),w=await Promise.race([T.createWorker('eng'),new Promise((_,ko)=>setTimeout(()=>ko(new Error('časový limit pri sťahovaní OCR')),90000))]);
- try{await w.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'11'});let best=null;
+ try{await w.setParameters({tessedit_char_whitelist:'0123456789.,',tessedit_pageseg_mode:'11'});let best=null;
   for(const c of cs){const {data}=await w.recognize(c),v=pickKm(data.text||'');if(v&&(!best||v.length>best.length))best=v}return best}finally{await w.terminate()}}
 function modal(h){$('#mb').innerHTML=h+'<button class="s" id="mc">Zavrieť</button>';$('#modal').classList.add('on');$('#mc').onclick=()=>$('#modal').classList.remove('on')}
 $('#modal').onclick=e=>{if(e.target.id==='modal')e.target.classList.remove('on')};
@@ -38,6 +38,11 @@ $('#modal').onclick=e=>{if(e.target.id==='modal')e.target.classList.remove('on')
 let me=null,view='trip',sumPer='day',listCar='',listUser='',cache={v:[],t:[],u:[]},cap={};
 const isAdmin=()=>me?.role==='admin';
 const send=f=>(...a)=>f(...a).catch(e=>alert(errTxt(e)));
+
+/* ---------- povinné polia (červená hviezdička) ---------- */
+const markReq=()=>{document.querySelectorAll('input[required],select[required]').forEach(e=>{const l=e.previousElementSibling;if(l?.tagName==='LABEL')l.classList.add('req')});
+ document.querySelectorAll('form').forEach(f=>{if(!f.querySelector('.lg')&&f.querySelector('[required]'))f.insertAdjacentHTML('afterbegin','<div class="msg lg"><span class="er">*</span> povinné pole</div>')})};
+new MutationObserver(markReq).observe(document.body,{childList:true,subtree:true});
 
 /* ---------- auth ---------- */
 onAuthStateChanged(auth,async u=>{
@@ -72,13 +77,14 @@ async function render(){
  try{await load()}catch(e){$('#app').innerHTML=`<div class="card er">Chyba načítania: ${esc(errTxt(e))}</div>`;return}
  ({trip:vTrip,list:vList,sum:vSum,cars:vCars,users:vUsers,set:vSet})[view]()}
 const opts=sel=>cache.v.map(v=>`<option value="${v.id}" ${sel==v.id?'selected':''}>${esc(fmtPlate(v.plate))}${v.name?' – '+esc(v.name):''}</option>`).join('');
+const plateOf=t=>cache.v.find(v=>v.id===t.vehicleId)?.plate??t.plate;
 const mine=()=>cache.t.filter(t=>t.userId===me.uid);
 const lastKm=id=>{const t=cache.t.find(x=>x.vehicleId==id);return t?(t.end?t.end.km:t.start.km):null};
 
 /* ---------- jazda ---------- */
 function vTrip(){
  const openT=mine().filter(t=>!t.end);let h='';
- for(const t of openT)h+=`<div class="card"><h2>Prebiehajúca jazda <span class="badge">${esc(fmtPlate(t.plate))}</span></h2>
+ for(const t of openT)h+=`<div class="card"><h2>Prebiehajúca jazda <span class="badge">${esc(fmtPlate(plateOf(t)))}</span></h2>
   <div class="msg">Začiatok: ${fdt(t.start.ts)} · ${fkm(t.start.km)} km</div>
   <form data-end="${t.id}"><label>Foto tachometra (koniec) – nepovinné</label><input type="file" accept="image/*" capture="environment" name="f">
   <img class="thumb hid"><label>Stav tachometra – koniec (km)</label><input name="km" type="number" inputmode="numeric" min="${t.start.km}" required>
@@ -87,13 +93,14 @@ function vTrip(){
  const free=cache.v.filter(v=>!openT.some(t=>t.vehicleId===v.id));
  if(!cache.v.length)h+=`<div class="card"><h2>Zatiaľ nie sú evidované žiadne autá</h2><p>${isAdmin()?'Pridajte ich v záložke Autá.':'Požiadajte administrátora o pridanie auta.'}</p></div>`;
  else if(free.length)h+=`<div class="card"><h2>Nová jazda</h2><form data-start>
-  <label>Auto (SPZ)</label><select name="v">${free.map(v=>`<option value="${v.id}">${esc(fmtPlate(v.plate))}${v.name?' – '+esc(v.name):''}</option>`).join('')}</select>
+  <label>Auto (SPZ)</label><select name="v" required>${free.map(v=>`<option value="${v.id}">${esc(fmtPlate(v.plate))}${v.name?' – '+esc(v.name):''}</option>`).join('')}</select>
   <label>Foto tachometra (začiatok) – nepovinné</label><input type="file" accept="image/*" capture="environment" name="f"><img class="thumb hid">
   <label>Stav tachometra – začiatok (km)</label><input name="km" type="number" inputmode="numeric" min="0" required>
   <div class="msg g">GPS sa zachytí po výbere fotky, alebo pri uložení.</div><button class="p">Začať jazdu</button></form></div>`;
  $('#app').innerHTML=h;
  const sf=$('form[data-start]');
- if(sf){const hint=()=>{const k=lastKm(sf.v.value);sf.km.placeholder=k!=null?`posledný známy stav: ${k}`:''};sf.v.onchange=hint;hint();bind(sf,'s');sf.onsubmit=send(async e=>{e.preventDefault();await saveStart(sf)})}
+ if(sf){const hint=()=>{const k=lastKm(sf.v.value);sf.km.placeholder=k!=null?`posledný známy stav: ${k}`:''};const lk='lastCar_'+me.uid;try{const sv=localStorage.getItem(lk);if(sv&&[...sf.v.options].some(o=>o.value===sv))sf.v.value=sv}catch{}
+  sf.v.onchange=()=>{try{localStorage.setItem(lk,sf.v.value)}catch{}hint()};hint();bind(sf,'s');sf.onsubmit=send(async e=>{e.preventDefault();await saveStart(sf)})}
  document.querySelectorAll('form[data-end]').forEach(f=>{bind(f,'e'+f.dataset.end);f.onsubmit=send(async e=>{e.preventDefault();await saveEnd(f)});
   $('[data-cancel]',f).onclick=send(async()=>{if(confirm('Zrušiť prebiehajúcu jazdu?')){await deleteDoc(doc(db,'trips',f.dataset.end));render()}})})}
 function bind(f,k){f.f.onchange=async()=>{const file=f.f.files[0];if(!file)return;const g=$('.g',f);g.className='msg g';g.textContent='Zachytávam GPS…';
@@ -107,6 +114,7 @@ async function snap(f){const b=$('button.p',f);b.disabled=true;const g=$('.g',f)
 const pt=c=>({ts:c.ts,lat:c.pos?.lat??null,lon:c.pos?.lon??null,acc:c.pos?.acc??null,photo:c.photo||null});
 async function saveStart(f){const c=cap.s||await snap(f);const km=+f.km.value,id=f.v.value,lk=lastKm(id);
  if(lk!=null&&km<lk&&!confirm(`Stav ${km} je nižší ako posledný známy (${lk}). Uložiť aj tak?`))return;
+ try{localStorage.setItem('lastCar_'+me.uid,id)}catch{}
  const v=cache.v.find(x=>x.id===id),oth=cache.t.find(t=>!t.end&&t.vehicleId===id&&t.userId!==me.uid);
  if(oth&&!confirm(`Auto má neukončenú jazdu vodiča ${oth.userName}. Začať aj tak?`))return;
  await addDoc(collection(db,'trips'),{vehicleId:id,plate:v.plate,userId:me.uid,userName:me.name||me.email,start:{km,...pt(c)},end:null});cap={};render()}
@@ -122,13 +130,13 @@ function vList(){
  <div><label style="margin-top:0">Vodič</label><select id="lu"><option value="">Všetci</option>${us.map(([id,n])=>`<option value="${id}" ${listUser===id?'selected':''}>${esc(n)}</option>`).join('')}</select></div></div>
  <div class="msg">Jazd: <b>${ts.length}</b> · Spolu: <b>${fkm(tot)} km</b></div></div>
  <div class="card tw">${ts.length?`<table><tr><th>SPZ</th><th>Vodič</th><th>Začiatok</th><th class="n">Km od</th><th>GPS začiatok</th><th>Koniec</th><th class="n">Km do</th><th>GPS koniec</th><th class="n">Prejdené</th><th>Foto</th>${ad?'<th></th>':''}</tr>
- ${ts.map(t=>`<tr><td><b>${esc(fmtPlate(t.plate))}</b></td><td>${esc(t.userName)}</td><td>${fdt(t.start.ts)}</td><td class="n">${fkm(t.start.km)}</td><td>${mapl(t.start)}</td>
+ ${ts.map(t=>`<tr><td><b>${esc(fmtPlate(plateOf(t)))}</b></td><td>${esc(t.userName)}</td><td>${fdt(t.start.ts)}</td><td class="n">${fkm(t.start.km)}</td><td>${mapl(t.start)}</td>
  <td>${fdt(t.end.ts)}</td><td class="n">${fkm(t.end.km)}</td><td>${mapl(t.end)}</td><td class="n"><b>${fkm(t.distance)} km</b></td>
  <td>${[['start','začiatok'],['end','koniec']].filter(([w])=>t[w].photo).map(([w,n])=>`<a href="#" data-img="${t.id}|${w}">${n}</a>`).join(' · ')||'<span class="msg">–</span>'}</td>
  ${ad?`<td><a href="#" class="er" data-del="${t.id}">zmazať</a></td>`:''}</tr>`).join('')}</table>`:'<p class="msg">Žiadne ukončené jazdy.</p>'}</div>`;
  $('#lc').onchange=e=>{listCar=e.target.value;vList()};$('#lu').onchange=e=>{listUser=e.target.value;vList()};
  document.querySelectorAll('[data-img]').forEach(a=>a.onclick=e=>{e.preventDefault();const [id,w]=a.dataset.img.split('|'),t=cache.t.find(x=>x.id===id),s=t[w];
-  modal(`<h3>${esc(fmtPlate(t.plate))} – ${w==='start'?'začiatok':'koniec'} jazdy</h3><p>${fdt(s.ts)} · ${fkm(s.km)} km</p><img src="${s.photo}">`)});
+  modal(`<h3>${esc(fmtPlate(plateOf(t)))} – ${w==='start'?'začiatok':'koniec'} jazdy</h3><p>${fdt(s.ts)} · ${fkm(s.km)} km</p><img src="${s.photo}">`)});
  document.querySelectorAll('[data-del]').forEach(a=>a.onclick=send(async e=>{e.preventDefault();if(confirm('Naozaj zmazať jazdu?')){await deleteDoc(doc(db,'trips',a.dataset.del));render()}}))}
 
 /* ---------- súhrn ---------- */
@@ -152,9 +160,13 @@ function vCars(){
  $('#app').innerHTML=`<div class="card"><h2>Pridať auto</h2><form id="cf"><label>SPZ</label><input name="p" required placeholder="napr. BA123AB" autocapitalize="characters">
  <label>Názov (nepovinné)</label><input name="n" placeholder="napr. Škoda Octavia"><button class="p">Uložiť auto</button></form></div>
  <div class="card"><h2>Evidované autá</h2>${cache.v.map(v=>`<div class="row" style="margin-bottom:10px"><div><b>${esc(fmtPlate(v.plate))}</b><div class="msg">${esc(v.name||'')}</div></div>
- <button class="d sm" style="flex:none" data-del="${v.id}">Zmazať</button></div>`).join('')||'<p class="msg">Zatiaľ žiadne.</p>'}</div>`;
+ <button class="s sm" style="flex:none" data-edit="${v.id}">Upraviť</button><button class="d sm" style="flex:none" data-del="${v.id}">Zmazať</button></div>`).join('')||'<p class="msg">Zatiaľ žiadne.</p>'}</div>`;
  const f=$('#cf');f.onsubmit=send(async e=>{e.preventDefault();const p=normPlate(f.p.value);if(p.length<3)return alert('Neplatná SPZ.');
   if(cache.v.some(v=>v.plate===p))return alert('Toto auto už existuje.');await addDoc(collection(db,'vehicles'),{plate:p,name:f.n.value.trim()});render()});
+ document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{const v=cache.v.find(x=>x.id===b.dataset.edit);
+  modal(`<h3>Upraviť auto</h3><form id="ef"><label>SPZ</label><input name="p" required autocapitalize="characters" value="${esc(v.plate)}"><label>Názov (nepovinné)</label><input name="n" value="${esc(v.name||'')}"><div class="msg">Jazdy ostanú zachované a zostanú prepojené s týmto autom.</div><button class="p">Uložiť</button></form>`);
+  $('#ef').onsubmit=send(async e=>{e.preventDefault();const f=e.target,p=normPlate(f.p.value);if(p.length<3)return alert('Neplatná SPZ.');if(cache.v.some(x=>x.id!==v.id&&x.plate===p))return alert('Auto s touto SPZ už existuje.');
+   await updateDoc(doc(db,'vehicles',v.id),{plate:p,name:f.n.value.trim()});$('#modal').classList.remove('on');render()})});
  document.querySelectorAll('[data-del]').forEach(b=>b.onclick=send(async()=>{if(confirm('Zmazať auto? Existujúce jazdy zostanú zachované.')){await deleteDoc(doc(db,'vehicles',b.dataset.del));render()}}))}
 
 /* ---------- používatelia (admin) ---------- */

@@ -211,7 +211,6 @@ function vFuel(){
   <label>Foto tachometra – nepovinné</label><input type="file" accept="image/*" capture="environment" name="f"><img class="thumb hid">
   <label>Stav tachometra (km)</label><input name="km" type="number" inputmode="numeric" min="0" required>
   <div class="msg g">GPS sa zachytí po výbere fotky, alebo pri uložení.</div>
-  <label style="display:flex;gap:8px;align-items:center;color:var(--t);margin-top:14px"><input type="checkbox" name="full" checked style="width:auto"> Plná nádrž (potrebné pre výpočet spotreby)</label>
   <button type="button" class="s" id="qr" style="width:100%">📷 Načítať z fiškálneho bloku (QR kód)</button><div class="msg" id="qm"></div>
   <div class="row"><div><label>Litre – nepovinné</label><input name="l" inputmode="decimal" placeholder="napr. 42,5"></div>
   <div><label>Cena za liter (€) – nepovinné</label><input name="pl" inputmode="decimal" placeholder="napr. 1,659"></div>
@@ -235,7 +234,7 @@ function vFuel(){
   if(l&&p&&t==null)t=r2(l*p);if(l&&t&&p==null)p=r2(t/l,3);
   const c=cap.fu||await snap(f),v=cache.v.find(x=>x.id===id);
   try{localStorage.setItem(lk,id)}catch{}
-  await addDoc(collection(db,'fuel'),{vehicleId:id,plate:v.plate,userId:me.uid,userName:me.name||me.email,ts,km,liters:l,ppl:p,total:t,full:f.full.checked,receiptId:rid,...(({lat,lon,acc,photo})=>({lat,lon,acc,photo}))(pt(c))});
+  await addDoc(collection(db,'fuel'),{vehicleId:id,plate:v.plate,userId:me.uid,userName:me.name||me.email,ts,km,liters:l,ppl:p,total:t,receiptId:rid,...(({lat,lon,acc,photo})=>({lat,lon,acc,photo}))(pt(c))});
   cap={};alert('Tankovanie uložené.');view='fl';flCar=id;render()})}
 
 /* QR z fiškálneho bloku (eKasa): QR obsahuje len identifikátor dokladu "O-…", údaje sa dohľadávajú vo Finančnej správe */
@@ -269,13 +268,12 @@ function scanReceipt(done){
   while(on()&&stream.active){let raw=null;try{raw=await dec(v)}catch{}if(raw&&await finish(raw))return;await new Promise(r=>setTimeout(r,300))}
   stop()}catch(x){st('Chyba: '+(x?.message||x))}})()}
 
-/* spotreba L/100 km metódou plná nádrž → plná nádrž */
+/* spotreba L/100 km = litre z tohto tankovania ÷ km prejdené od predchádzajúceho tankovania */
 function consumption(fills){
- const out={};let base=null,acc=0,ok=true;
+ const out={};let prev=null;
  for(const x of [...fills].sort((a,b)=>a.ts-b.ts||a.km-b.km)){
-  if(x.liters==null){if(x.full){base=x.km;acc=0;ok=true}else ok=false;continue}
-  acc+=x.liters;
-  if(x.full){if(base!=null&&ok&&x.km>base)out[x.id]={c:acc/(x.km-base)*100,d:x.km-base,l:acc};base=x.km;acc=0;ok=true}}
+  if(prev&&x.liters&&x.km>prev.km)out[x.id]={c:x.liters/(x.km-prev.km)*100,d:x.km-prev.km,l:x.liters};
+  prev=x}
  return out}
 function chart(pts,unit,dec){
  if(pts.length<2)return '<p class="msg">Na graf treba aspoň 2 údaje.</p>';
@@ -299,10 +297,9 @@ function vFl(){
  <div class="msg">Priemerná spotreba: <span class="big">${dd?fn(dl/dd*100):'–'}</span> l/100 km${cv.length?` <span class="msg">(z ${cv.length} úsekov, ${fkm(dd)} km)</span>`:''}</div></div>
  <div class="card"><h2>Vývoj ceny za liter</h2>${chart(asc.filter(x=>x.ppl!=null).map(x=>({x:x.ts,y:x.ppl})),'€/l',3)}</div>
  <div class="card"><h2>Spotreba (l/100 km)</h2>${chart(asc.filter(x=>cm[x.id]).map(x=>({x:x.ts,y:cm[x.id].c})),'l/100 km',2)}
- <div class="msg">Počíta sa metódou plná nádrž → plná nádrž: litre od predchádzajúcej plnej nádrže ÷ prejdené km. Vyžaduje litre a stav tachometra pri každom tankovaní${flCar?'':' (počíta sa pre každé auto zvlášť)'}.</div></div>
- <div class="card tw">${fs.length?`<table><tr><th>Dátum</th><th>SPZ</th><th>Vodič</th><th class="n">Km</th><th class="n">Litre</th><th class="n">€/l</th><th class="n">Celkom €</th><th>Plná</th><th class="n">Spotreba</th><th>GPS</th><th>Foto</th><th></th></tr>
- ${fs.map(x=>`<tr><td>${fdt(x.ts)}</td><td><b>${esc(fmtPlate(plateOf(x)))}</b></td><td>${esc(x.userName)}</td><td class="n">${fkm(x.km)}</td><td class="n">${fn(x.liters)}</td><td class="n">${fn(x.ppl,3)}</td><td class="n">${fn(x.total)}</td><td>${x.full?'áno':'nie'}</td>
- <td class="n">${cm[x.id]?`<b>${fn(cm[x.id].c)}</b> <span class="msg">/${fkm(cm[x.id].d)} km</span>`:'–'}</td><td>${mapl(x)}</td><td>${x.photo?`<a href="#" data-fi="${x.id}">foto</a>`:'<span class="msg">–</span>'}</td>
+ <div class="msg">Počíta sa ako natankované litre ÷ km prejdené od predchádzajúceho tankovania (prvé tankovanie auta spotrebu nemá). Vyžaduje litre a stav tachometra pri každom tankovaní${flCar?'':' (počíta sa pre každé auto zvlášť)'}.</div></div>
+ <div class="card tw">${fs.length?`<table><tr><th>Dátum</th><th>SPZ</th><th>Vodič</th><th class="n">Km</th><th class="n">Litre</th><th class="n">€/l</th><th class="n">Celkom €</th><th class="n">Spotreba</th><th>GPS</th><th>Foto</th><th></th></tr>
+ ${fs.map(x=>`<tr><td>${fdt(x.ts)}</td><td><b>${esc(fmtPlate(plateOf(x)))}</b></td><td>${esc(x.userName)}</td><td class="n">${fkm(x.km)}</td><td class="n">${fn(x.liters)}</td><td class="n">${fn(x.ppl,3)}</td><td class="n">${fn(x.total)}</td> <td class="n">${cm[x.id]?`<b>${fn(cm[x.id].c)}</b> <span class="msg">/${fkm(cm[x.id].d)} km</span>`:'–'}</td><td>${mapl(x)}</td><td>${x.photo?`<a href="#" data-fi="${x.id}">foto</a>`:'<span class="msg">–</span>'}</td>
  <td>${can(x)?`<a href="#" class="er" data-fd="${x.id}">zmazať</a>`:''}</td></tr>`).join('')}</table>`:'<p class="msg">Zatiaľ žiadne tankovania.</p>'}</div>`;
  $('#fc').onchange=e=>{flCar=e.target.value;vFl()};
  document.querySelectorAll('[data-fi]').forEach(a=>a.onclick=e=>{e.preventDefault();const x=cache.f.find(y=>y.id===a.dataset.fi);modal(`<h3>${esc(fmtPlate(plateOf(x)))} – tankovanie</h3><p>${fdt(x.ts)} · ${fkm(x.km)} km</p><img src="${x.photo}">`)});

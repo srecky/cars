@@ -35,7 +35,7 @@ async function ocrKm(dataUrl){const T=await loadTess(),cs=await prepCanvases(dat
 function modal(h){$('#mb').innerHTML=h+'<button class="s" id="mc">Zavrieť</button>';$('#modal').classList.add('on');$('#mc').onclick=()=>$('#modal').classList.remove('on')}
 $('#modal').onclick=e=>{if(e.target.id==='modal')e.target.classList.remove('on')};
 
-let me=null,view='trip',sumPer='day',listCar='',listUser='',cache={v:[],t:[],u:[],f:[]},flCar='',cap={};
+let me=null,view='trip',sumPer='day',listCar='',listUser='',cache={v:[],t:[],u:[],f:[]},flCar='',flUser='',flPer='month',flPeriod='',cap={};
 const isAdmin=()=>me?.role==='admin';
 const send=f=>(...a)=>f(...a).catch(e=>alert(errTxt(e)));
 
@@ -299,23 +299,38 @@ function chart(pts,unit,dec){
  <text x="${L}" y="${H-8}" font-size="11" fill="#667085">${d(x0)}</text><text x="${W-R}" y="${H-8}" text-anchor="end" font-size="11" fill="#667085">${d(x1)}</text><text x="${W/2}" y="${H-8}" text-anchor="middle" font-size="11" fill="#667085">${unit}</text>
  <polyline fill="none" stroke="#1f6feb" stroke-width="2" points="${pts.map(p=>X(p.x)+','+Y(p.y)).join(' ')}"/>
  ${pts.map(p=>`<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="4" fill="#1f6feb"><title>${d(p.x)}: ${fn(p.y,dec)} ${unit}</title></circle>`).join('')}</svg>`}
+function agg(l,cm){const pp=l.filter(x=>x.ppl!=null),cv=l.map(x=>cm[x.id]).filter(Boolean),dd=cv.reduce((a,x)=>a+x.d,0);
+ return{n:l.length,l:l.reduce((a,x)=>a+(x.liters||0),0),e:l.reduce((a,x)=>a+(x.total||0),0),p:pp.length?pp.reduce((a,x)=>a+x.ppl,0)/pp.length:null,
+  c:dd?cv.reduce((a,x)=>a+x.l,0)/dd*100:null,cn:cv.length,d:dd}}
 function vFl(){
- const fs=cache.f.filter(x=>!flCar||x.vehicleId===flCar),cons=consumption(fs.length&&flCar?fs:[]),
-  perCar=flCar?null:cache.v.map(v=>consumption(cache.f.filter(x=>x.vehicleId===v.id)));
- const cm=flCar?cons:Object.assign({},...perCar),cv=Object.values(cm),asc=[...fs].sort((a,b)=>a.ts-b.ts);
- const L=fs.reduce((a,x)=>a+(x.liters||0),0),E=fs.reduce((a,x)=>a+(x.total||0),0),pp=fs.filter(x=>x.ppl!=null),
-  avgP=pp.length?pp.reduce((a,x)=>a+x.ppl,0)/pp.length:null,dl=cv.reduce((a,x)=>a+x.l,0),dd=cv.reduce((a,x)=>a+x.d,0);
- const can=x=>isAdmin()||x.userId===me.uid;
- $('#app').innerHTML=`<div class="card"><label style="margin-top:0">Auto (SPZ)</label><select id="fc"><option value="">Všetky</option>${opts(flCar)}</select>
- <div class="msg">Tankovaní: <b>${fs.length}</b> · Litre: <b>${fn(L,1)} l</b> · Spolu: <b>${fn(E)} €</b> · Priem. cena: <b>${fn(avgP,3)} €/l</b></div>
- <div class="msg">Priemerná spotreba: <span class="big">${dd?fn(dl/dd*100):'–'}</span> l/100 km${cv.length?` <span class="msg">(z ${cv.length} úsekov, ${fkm(dd)} km)</span>`:''}</div></div>
+ const cm=Object.assign({},...cache.v.map(v=>consumption(cache.f.filter(x=>x.vehicleId===v.id)))),
+  us=[...new Map(cache.f.map(x=>[x.userId,x.userName])).entries()].sort((x,y)=>x[1].localeCompare(y[1])),
+  base=cache.f.filter(x=>(!flCar||x.vehicleId===flCar)&&(!flUser||x.userId===flUser)),
+  fs=flPeriod?base.filter(x=>keyf[flPer](new Date(x.ts))===flPeriod):base,asc=[...fs].sort((a,b)=>a.ts-b.ts),T=agg(fs,cm),
+  g={},gu={};base.forEach(x=>(g[keyf[flPer](new Date(x.ts))]??=[]).push(x));fs.forEach(x=>(gu[x.userId]??={n:x.userName,l:[]}).l.push(x));
+ const P={month:'Mesiac',year:'Rok'},can=x=>isAdmin()||x.userId===me.uid,row=(a,c)=>`<td class="n">${a.n}</td><td class="n">${fn(a.l,1)}</td><td class="n">${fn(a.e)}</td><td class="n">${fn(a.p,3)}</td><td class="n">${a.c!=null?`<b>${fn(a.c)}</b>`:'–'}</td>`;
+ const head='<th class="n">Tankovaní</th><th class="n">Litre</th><th class="n">Cena €</th><th class="n">Priem. €/l</th><th class="n">Spotreba l/100 km</th>';
+ $('#app').innerHTML=`<div class="card"><div class="row"><div><label style="margin-top:0">Auto (SPZ)</label><select id="fc"><option value="">Všetky</option>${opts(flCar)}</select></div>
+ <div><label style="margin-top:0">Vodič</label><select id="fu"><option value="">Všetci</option>${us.map(([id,n])=>`<option value="${id}" ${flUser===id?'selected':''}>${esc(n)}</option>`).join('')}</select></div></div>
+ <div class="seg">${Object.entries(P).map(([k,v])=>`<button data-fp="${k}" class="${k===flPer?'on':''}">${v}</button>`).join('')}</div>
+ <div class="msg">${flPeriod?`Vybrané obdobie: <b>${lbl(flPer,flPeriod)}</b> · <a href="#" id="fx">zrušiť výber</a>`:'Kliknutím na obdobie v súhrne zobrazíte jeho detailný výpis.'}</div>
+ <div class="msg">Tankovaní: <b>${T.n}</b> · Litre: <b>${fn(T.l,1)} l</b> · Spolu: <b>${fn(T.e)} €</b> · Priem. cena: <b>${fn(T.p,3)} €/l</b></div>
+ <div class="msg">Priemerná spotreba: <span class="big">${T.c!=null?fn(T.c):'–'}</span> l/100 km${T.cn?` <span class="msg">(z ${T.cn} úsekov, ${fkm(T.d)} km)</span>`:''}</div></div>
+ <div class="card tw"><h2>Súhrn podľa obdobia – ${P[flPer].toLowerCase()}</h2>${Object.keys(g).length?`<table><tr><th>${P[flPer]}</th>${head}<th></th></tr>
+ ${Object.keys(g).sort().reverse().map(k=>`<tr${k===flPeriod?' style="background:#eef4ff"':''}><td><b>${lbl(flPer,k)}</b></td>${row(agg(g[k],cm))}<td><a href="#" data-pk="${k}">detail</a></td></tr>`).join('')}</table>`:'<p class="msg">Žiadne tankovania.</p>'}</div>
+ <div class="card tw"><h2>Súhrn podľa vodičov${flPeriod?' – '+lbl(flPer,flPeriod):''}</h2>${Object.keys(gu).length?`<table><tr><th>Vodič</th>${head}</tr>
+ ${Object.values(gu).sort((x,y)=>x.n.localeCompare(y.n)).map(u=>`<tr><td><b>${esc(u.n)}</b></td>${row(agg(u.l,cm))}</tr>`).join('')}</table>`:'<p class="msg">Žiadne tankovania.</p>'}</div>
  <div class="card"><h2>Vývoj ceny za liter</h2>${chart(asc.filter(x=>x.ppl!=null).map(x=>({x:x.ts,y:x.ppl})),'€/l',3)}</div>
  <div class="card"><h2>Spotreba (l/100 km)</h2>${chart(asc.filter(x=>cm[x.id]).map(x=>({x:x.ts,y:cm[x.id].c})),'l/100 km',2)}
- <div class="msg">Počíta sa ako natankované litre ÷ km prejdené od predchádzajúceho tankovania (prvé tankovanie auta spotrebu nemá). Vyžaduje litre a stav tachometra pri každom tankovaní${flCar?'':' (počíta sa pre každé auto zvlášť)'}.</div></div>
- <div class="card tw">${fs.length?`<table><tr><th>Dátum</th><th>SPZ</th><th>Vodič</th><th class="n">Km</th><th class="n">Litre</th><th class="n">€/l</th><th class="n">Celkom €</th><th class="n">Spotreba</th><th>GPS</th><th>Foto</th><th></th></tr>
- ${fs.map(x=>`<tr><td>${fdt(x.ts)}</td><td><b>${esc(fmtPlate(plateOf(x)))}</b></td><td>${esc(x.userName)}</td><td class="n">${fkm(x.km)}</td><td class="n">${fn(x.liters)}</td><td class="n">${fn(x.ppl,3)}</td><td class="n">${fn(x.total)}</td> <td class="n">${cm[x.id]?`<b>${fn(cm[x.id].c)}</b> <span class="msg">/${fkm(cm[x.id].d)} km</span>`:'–'}</td><td>${mapl(x)}</td><td>${x.photo?`<a href="#" data-fi="${x.id}">foto</a>`:'<span class="msg">–</span>'}</td>
- <td>${can(x)?`<a href="#" data-fe="${x.id}">upraviť</a> · <a href="#" class="er" data-fd="${x.id}">zmazať</a>`:''}</td></tr>`).join('')}</table>`:'<p class="msg">Zatiaľ žiadne tankovania.</p>'}</div>`;
- $('#fc').onchange=e=>{flCar=e.target.value;vFl()};
+ <div class="msg">Spotreba = natankované litre ÷ km prejdené od predchádzajúceho tankovania toho istého auta (prvé tankovanie auta spotrebu nemá). Vyžaduje litre a stav tachometra pri každom tankovaní.</div></div>
+ <div class="card tw"><h2>Detailný výpis${flPeriod?' – '+lbl(flPer,flPeriod):''}</h2>${fs.length?`<table><tr><th>Dátum</th><th>SPZ</th><th>Vodič</th><th class="n">Km</th><th class="n">Litre</th><th class="n">€/l</th><th class="n">Celkom €</th><th class="n">Spotreba</th><th>GPS</th><th>Foto</th><th></th></tr>
+ ${fs.map(x=>`<tr><td>${fdt(x.ts)}</td><td><b>${esc(fmtPlate(plateOf(x)))}</b></td><td>${esc(x.userName)}</td><td class="n">${fkm(x.km)}</td><td class="n">${fn(x.liters)}</td><td class="n">${fn(x.ppl,3)}</td><td class="n">${fn(x.total)}</td>
+ <td class="n">${cm[x.id]?`<b>${fn(cm[x.id].c)}</b> <span class="msg">/${fkm(cm[x.id].d)} km</span>`:'–'}</td><td>${mapl(x)}</td><td>${x.photo?`<a href="#" data-fi="${x.id}">foto</a>`:'<span class="msg">–</span>'}</td>
+ <td>${can(x)?`<a href="#" data-fe="${x.id}">upraviť</a> · <a href="#" class="er" data-fd="${x.id}">zmazať</a>`:''}</td></tr>`).join('')}</table>`:'<p class="msg">Žiadne tankovania.</p>'}</div>`;
+ $('#fc').onchange=e=>{flCar=e.target.value;vFl()};$('#fu').onchange=e=>{flUser=e.target.value;vFl()};
+ document.querySelectorAll('[data-fp]').forEach(b=>b.onclick=()=>{flPer=b.dataset.fp;flPeriod='';vFl()});
+ document.querySelectorAll('[data-pk]').forEach(a=>a.onclick=e=>{e.preventDefault();flPeriod=a.dataset.pk;vFl()});
+ $('#fx')?.addEventListener('click',e=>{e.preventDefault();flPeriod='';vFl()});
  document.querySelectorAll('[data-fi]').forEach(a=>a.onclick=e=>{e.preventDefault();const x=cache.f.find(y=>y.id===a.dataset.fi);modal(`<h3>${esc(fmtPlate(plateOf(x)))} – tankovanie</h3><p>${fdt(x.ts)} · ${fkm(x.km)} km</p><img src="${x.photo}">`)});
  document.querySelectorAll('[data-fe]').forEach(a=>a.onclick=e=>{e.preventDefault();editFuel(cache.f.find(y=>y.id===a.dataset.fe))});
  document.querySelectorAll('[data-fd]').forEach(a=>a.onclick=send(async e=>{e.preventDefault();if(confirm('Naozaj zmazať tankovanie?')){await deleteDoc(doc(db,'fuel',a.dataset.fd));render()}}))}

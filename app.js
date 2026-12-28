@@ -11,7 +11,7 @@ const fmtPlate=p=>/^[A-Z]{2}\d{3}[A-Z]{2}$/.test(p)?p.slice(0,2)+' '+p.slice(2):
 const pad=n=>String(n).padStart(2,'0');
 const fdt=t=>{const d=new Date(t);return `${d.getDate()}.${d.getMonth()+1}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`};
 const fkm=n=>Number(n).toLocaleString('sk-SK');
-const mapl=g=>g&&g.lat!=null?`<a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${g.lat},${g.lon}">📍 mapa</a><div class="msg">${g.lat.toFixed(5)}, ${g.lon.toFixed(5)}${g.acc?` (±${Math.round(g.acc)} m)`:''}</div>`:'<span class="msg">bez GPS</span>';
+const mapl=g=>g&&g.lat!=null?`<a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${g.lat},${g.lon}">📍 mapa</a>`:'<span class="msg">bez GPS</span>';
 const errTxt=e=>({'auth/invalid-credential':'Nesprávny email alebo heslo.','auth/wrong-password':'Nesprávne heslo.','auth/too-many-requests':'Príliš veľa pokusov, skúste neskôr.','auth/weak-password':'Heslo musí mať aspoň 6 znakov.','auth/email-already-in-use':'Tento email už existuje.','auth/invalid-email':'Neplatný email.','permission-denied':'Nemáte oprávnenie.'}[e.code?.replace('firestore/','')]||e.message);
 async function shrink(file,max=900){const u=URL.createObjectURL(file);try{const i=await new Promise((ok,ko)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=ko;im.src=u});
  const k=Math.min(1,max/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);
@@ -130,9 +130,9 @@ function vList(){
  $('#app').innerHTML=`<div class="card"><div class="row"><div><label style="margin-top:0">Auto (SPZ)</label><select id="lc"><option value="">Všetky</option>${opts(listCar)}</select></div>
  <div><label style="margin-top:0">Vodič</label><select id="lu"><option value="">Všetci</option>${us.map(([id,n])=>`<option value="${id}" ${listUser===id?'selected':''}>${esc(n)}</option>`).join('')}</select></div></div>
  <div class="msg">Jazd: <b>${ts.length}</b> · Spolu: <b>${fkm(tot)} km</b></div></div>
- <div class="card tw">${ts.length?`<table><tr><th>SPZ</th><th>Vodič</th><th>Začiatok</th><th class="n">Km od</th><th>GPS začiatok</th><th>Koniec</th><th class="n">Km do</th><th>GPS koniec</th><th class="n">Prejdené</th><th>Foto</th>${ad?'<th></th>':''}</tr>
- ${ts.map(t=>`<tr><td><b>${esc(fmtPlate(plateOf(t)))}</b></td><td>${esc(t.userName)}</td><td>${fdt(t.start.ts)}</td><td class="n">${fkm(t.start.km)}</td><td>${mapl(t.start)}</td>
- <td>${fdt(t.end.ts)}</td><td class="n">${fkm(t.end.km)}</td><td>${mapl(t.end)}</td><td class="n"><b>${fkm(t.distance)} km</b></td>
+ <div class="card tw">${ts.length?`<table><tr><th>SPZ</th><th>Vodič</th><th class="n">Prejdené</th><th>Začiatok</th><th class="n">Km od</th><th>GPS začiatok</th><th>Koniec</th><th class="n">Km do</th><th>GPS koniec</th><th>Foto</th>${ad?'<th></th>':''}</tr>
+ ${ts.map(t=>`<tr><td><b>${esc(fmtPlate(plateOf(t)))}</b></td><td>${esc(t.userName)}</td><td class="n"><b>${fkm(t.distance)} km</b></td><td>${fdt(t.start.ts)}</td><td class="n">${fkm(t.start.km)}</td><td>${mapl(t.start)}</td>
+ <td>${fdt(t.end.ts)}</td><td class="n">${fkm(t.end.km)}</td><td>${mapl(t.end)}</td>
  <td>${[['start','začiatok'],['end','koniec']].filter(([w])=>t[w].photo).map(([w,n])=>`<a href="#" data-img="${t.id}|${w}">${n}</a>`).join(' · ')||'<span class="msg">–</span>'}</td>
  ${ad?`<td><a href="#" class="er" data-del="${t.id}">zmazať</a></td>`:''}</tr>`).join('')}</table>`:'<p class="msg">Žiadne ukončené jazdy.</p>'}</div>`;
  $('#lc').onchange=e=>{listCar=e.target.value;vList()};$('#lu').onchange=e=>{listUser=e.target.value;vList()};
@@ -150,10 +150,13 @@ function vSum(){
  let h=`<div class="seg">${Object.entries(P).map(([k,v])=>`<button data-p="${k}" class="${k===sumPer?'on':''}">${v}</button>`).join('')}</div>`;
   if(!cache.v.length)h+='<div class="card">Zatiaľ žiadne autá.</div>';
  for(const v of cache.v){const ts=cache.t.filter(t=>t.end&&t.vehicleId===v.id),g={};
-  ts.forEach(t=>{const k=keyf[sumPer](new Date(t.start.ts));(g[k]??={n:0,km:0});g[k].n++;g[k].km+=t.distance});
-  const tot=ts.reduce((a,t)=>a+t.distance,0),ks=Object.keys(g).sort().reverse();
+  const fs=cache.f.filter(x=>x.vehicleId===v.id),z=()=>({n:0,km:0,fn:0,l:0,e:0});
+  ts.forEach(t=>{const k=keyf[sumPer](new Date(t.start.ts));(g[k]??=z());g[k].n++;g[k].km+=t.distance});
+  fs.forEach(x=>{const k=keyf[sumPer](new Date(x.ts));(g[k]??=z());g[k].fn++;g[k].l+=x.liters||0;g[k].e+=x.total||0});
+  const tot=ts.reduce((a,t)=>a+t.distance,0),fl=fs.reduce((a,x)=>a+(x.liters||0),0),fe=fs.reduce((a,x)=>a+(x.total||0),0),ks=Object.keys(g).sort().reverse();
   h+=`<div class="card tw"><h2>${esc(fmtPlate(v.plate))}${v.name?' – '+esc(v.name):''}</h2><div class="msg">Spolu: <span class="big">${fkm(tot)} km</span> · ${ts.length} jazd</div>
-  ${ks.length?`<table><tr><th>${P[sumPer]}</th><th class="n">Jazd</th><th class="n">Prejdené km</th></tr>${ks.map(k=>`<tr><td>${lbl(sumPer,k)}</td><td class="n">${g[k].n}</td><td class="n"><b>${fkm(g[k].km)}</b></td></tr>`).join('')}</table>`:'<p class="msg">Bez jazd.</p>'}</div>`}
+  <div class="msg">Tankovanie: <b>${fs.length}×</b> · <b>${fn(fl,1)} l</b> · <b>${fn(fe)} €</b></div>
+  ${ks.length?`<table><tr><th>${P[sumPer]}</th><th class="n">Jazd</th><th class="n">Prejdené km</th><th class="n">Tankovaní</th><th class="n">Litre</th><th class="n">Cena €</th></tr>${ks.map(k=>`<tr><td>${lbl(sumPer,k)}</td><td class="n">${g[k].n}</td><td class="n"><b>${fkm(g[k].km)}</b></td><td class="n">${g[k].fn}</td><td class="n">${fn(g[k].l,1)}</td><td class="n">${fn(g[k].e)}</td></tr>`).join('')}</table>`:'<p class="msg">Bez jazd.</p>'}</div>`}
  $('#app').innerHTML=h;document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{sumPer=b.dataset.p;vSum()})}
 
 /* ---------- autá (admin) ---------- */

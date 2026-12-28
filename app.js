@@ -35,7 +35,7 @@ async function ocrKm(dataUrl){const T=await loadTess(),cs=await prepCanvases(dat
 function modal(h){$('#mb').innerHTML=h+'<button class="s" id="mc">Zavrieť</button>';$('#modal').classList.add('on');$('#mc').onclick=()=>$('#modal').classList.remove('on')}
 $('#modal').onclick=e=>{if(e.target.id==='modal')e.target.classList.remove('on')};
 
-let me=null,view='trip',sumPer='day',listCar='',listUser='',cache={v:[],t:[],u:[]},cap={};
+let me=null,view='trip',sumPer='day',listCar='',listUser='',cache={v:[],t:[],u:[],f:[]},flCar='',cap={};
 const isAdmin=()=>me?.role==='admin';
 const send=f=>(...a)=>f(...a).catch(e=>alert(errTxt(e)));
 
@@ -52,7 +52,7 @@ onAuthStateChanged(auth,async u=>{
   me={uid:u.uid,...s.data()};
  }catch(e){$('#app').innerHTML=`<div class="card login er">Chyba: ${esc(errTxt(e))}</div>`;return}
  $('#who').innerHTML=`<small>${esc(me.name||me.email)} · ${isAdmin()?'admin':'vodič'}</small> <button id="out">Odhlásiť</button>`;$('#out').onclick=()=>signOut(auth);
- const tabs=[['trip','Jazda'],['list','Prehľad'],['sum','Súhrn'],...(isAdmin()?[['cars','Autá'],['users','Používatelia']]:[]),['set','Nastavenia']];
+ const tabs=[['trip','Jazda'],['fuel','Tankovanie'],['list','Prehľad'],['fl','Prehľad tankovania'],['sum','Súhrn'],...(isAdmin()?[['cars','Autá'],['users','Používatelia']]:[]),['set','Nastavenia']];
  $('#nav').innerHTML=tabs.map(([k,v])=>`<button data-v="${k}">${v}</button>`).join('');$('#nav').classList.remove('hid');
  document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{view=b.dataset.v;cap={};render()});
  view='trip';render();
@@ -69,13 +69,14 @@ function loginView(){
 async function load(){
  cache.v=(await getDocs(collection(db,'vehicles'))).docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.plate.localeCompare(b.plate));
  cache.t=(await getDocs(collection(db,'trips'))).docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.start.ts-a.start.ts);
+ cache.f=(await getDocs(collection(db,'fuel'))).docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.ts-a.ts);
  cache.u=isAdmin()?(await getDocs(collection(db,'users'))).docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.name||a.email).localeCompare(b.name||b.email)):[];
 }
 async function render(){
  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
  $('#app').innerHTML='<p class="msg">Načítavam…</p>';
  try{await load()}catch(e){$('#app').innerHTML=`<div class="card er">Chyba načítania: ${esc(errTxt(e))}</div>`;return}
- ({trip:vTrip,list:vList,sum:vSum,cars:vCars,users:vUsers,set:vSet})[view]()}
+ ({trip:vTrip,fuel:vFuel,fl:vFl,list:vList,sum:vSum,cars:vCars,users:vUsers,set:vSet})[view]()}
 const opts=sel=>cache.v.map(v=>`<option value="${v.id}" ${sel==v.id?'selected':''}>${esc(fmtPlate(v.plate))}${v.name?' – '+esc(v.name):''}</option>`).join('');
 const plateOf=t=>cache.v.find(v=>v.id===t.vehicleId)?.plate??t.plate;
 const mine=()=>cache.t.filter(t=>t.userId===me.uid);
@@ -196,3 +197,113 @@ function vSet(){
  <label>Nové heslo (min. 6 znakov)</label><input name="n" type="password" autocomplete="new-password" minlength="6" required><button class="p">Zmeniť heslo</button><div class="msg" id="wm"></div></form></div>`;
  $('#pf').onsubmit=async e=>{e.preventDefault();const m=$('#pm');try{const n=e.target.n.value.trim();await updateDoc(doc(db,'users',me.uid),{name:n});me.name=n;m.className='msg ok';m.textContent='Uložené.'}catch(x){m.className='msg er';m.textContent=errTxt(x)}};
  $('#wf').onsubmit=async e=>{e.preventDefault();const f=e.target,m=$('#wm');try{await reauthenticateWithCredential(auth.currentUser,EmailAuthProvider.credential(me.email,f.o.value));await updatePassword(auth.currentUser,f.n.value);f.reset();m.className='msg ok';m.textContent='Heslo zmenené.'}catch(x){m.className='msg er';m.textContent=errTxt(x)}}}
+
+/* ---------- tankovanie ---------- */
+const num=v=>{const x=parseFloat(String(v).replace(',','.'));return isFinite(x)?x:null};
+const r2=(x,d=2)=>Math.round(x*10**d)/10**d;
+const fn=(x,d=2)=>x==null?'–':Number(x).toLocaleString('sk-SK',{minimumFractionDigits:d,maximumFractionDigits:d});
+const loc=t=>{const d=new Date(t-new Date(t).getTimezoneOffset()*6e4);return d.toISOString().slice(0,16)};
+function vFuel(){
+ if(!cache.v.length){$('#app').innerHTML=`<div class="card"><h2>Zatiaľ nie sú evidované žiadne autá</h2><p>${isAdmin()?'Pridajte ich v záložke Autá.':'Požiadajte administrátora o pridanie auta.'}</p></div>`;return}
+ $('#app').innerHTML=`<div class="card"><h2>Nové tankovanie</h2><form id="ff">
+  <label>Auto (SPZ)</label><select name="v" required>${opts('')}</select>
+  <label>Dátum a čas tankovania</label><input name="d" type="datetime-local" required value="${loc(Date.now())}">
+  <label>Foto tachometra – nepovinné</label><input type="file" accept="image/*" capture="environment" name="f"><img class="thumb hid">
+  <label>Stav tachometra (km)</label><input name="km" type="number" inputmode="numeric" min="0" required>
+  <div class="msg g">GPS sa zachytí po výbere fotky, alebo pri uložení.</div>
+  <label style="display:flex;gap:8px;align-items:center;color:var(--t);margin-top:14px"><input type="checkbox" name="full" checked style="width:auto"> Plná nádrž (potrebné pre výpočet spotreby)</label>
+  <button type="button" class="s" id="qr" style="width:100%">📷 Načítať z fiškálneho bloku (QR kód)</button><div class="msg" id="qm"></div>
+  <div class="row"><div><label>Litre – nepovinné</label><input name="l" inputmode="decimal" placeholder="napr. 42,5"></div>
+  <div><label>Cena za liter (€) – nepovinné</label><input name="pl" inputmode="decimal" placeholder="napr. 1,659"></div>
+  <div><label>Celkom (€) – nepovinné</label><input name="tt" inputmode="decimal"></div></div>
+  <button class="p" style="width:100%">Uložiť tankovanie</button></form></div>`;
+ const f=$('#ff'),lk='lastCar_'+me.uid;let rid=null;
+ try{const sv=localStorage.getItem(lk);if(sv&&[...f.v.options].some(o=>o.value===sv))f.v.value=sv}catch{}
+ const hint=()=>{const k=lastKm(f.v.value);f.km.placeholder=k!=null?`posledný známy stav z jázd: ${k}`:''};f.v.onchange=()=>{try{localStorage.setItem(lk,f.v.value)}catch{}hint()};hint();
+ const calc=src=>{const l=num(f.l.value),p=num(f.pl.value),t=num(f.tt.value);
+  if(src!=='tt'&&l&&p)f.tt.value=r2(l*p);else if(src==='tt'&&l&&t)f.pl.value=r2(t/l,3)};
+ f.l.oninput=()=>calc('l');f.pl.oninput=()=>calc('pl');f.tt.oninput=()=>calc('tt');
+ bind(f,'fu');
+ $('#qr').onclick=()=>scanReceipt(r=>{rid=r.id;const m=$('#qm');
+  if(r.date)f.d.value=loc(r.date);if(r.liters!=null)f.l.value=String(r.liters).replace('.',',');if(r.ppl!=null)f.pl.value=String(r.ppl).replace('.',',');if(r.total!=null)f.tt.value=String(r.total).replace('.',',');
+  m.className='msg '+(r.warn?'er':'ok');m.textContent=r.warn||'Údaje z bloku načítané – skontrolujte ich.'});
+ f.onsubmit=send(async e=>{e.preventDefault();
+  const id=f.v.value,km=+f.km.value,ts=new Date(f.d.value).getTime();let l=num(f.l.value),p=num(f.pl.value),t=num(f.tt.value);
+  if(!ts)return alert('Neplatný dátum.');
+  if(rid&&cache.f.some(x=>x.receiptId===rid))return alert('Tento bloček je už zaevidovaný.');
+  const lk2=lastKm(id);if(lk2!=null&&km<lk2&&!confirm(`Stav ${km} je nižší ako posledný známy z jázd (${lk2}). Uložiť aj tak?`))return;
+  if(l&&p&&t==null)t=r2(l*p);if(l&&t&&p==null)p=r2(t/l,3);
+  const c=cap.fu||await snap(f),v=cache.v.find(x=>x.id===id);
+  try{localStorage.setItem(lk,id)}catch{}
+  await addDoc(collection(db,'fuel'),{vehicleId:id,plate:v.plate,userId:me.uid,userName:me.name||me.email,ts,km,liters:l,ppl:p,total:t,full:f.full.checked,receiptId:rid,...(({lat,lon,acc,photo})=>({lat,lon,acc,photo}))(pt(c))});
+  cap={};alert('Tankovanie uložené.');view='fl';flCar=id;render()})}
+
+/* QR z fiškálneho bloku (eKasa): QR obsahuje len identifikátor dokladu "O-…", údaje sa dohľadávajú vo Finančnej správe */
+let jsq;const loadJsQR=()=>jsq??=new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';s.onload=()=>ok(window.jsQR);s.onerror=()=>{jsq=null;ko(new Error('QR knižnicu sa nepodarilo načítať'))};document.head.appendChild(s)});
+async function makeDecoder(){if('BarcodeDetector' in window){try{const d=new BarcodeDetector({formats:['qr_code']});return async el=>(await d.detect(el))[0]?.rawValue||null}catch{}}
+ const q=await loadJsQR(),c=document.createElement('canvas'),x=c.getContext('2d',{willReadFrequently:true});
+ return async el=>{const w=el.videoWidth||el.naturalWidth||el.width,h=el.videoHeight||el.naturalHeight||el.height;if(!w)return null;const k=Math.min(1,1000/Math.max(w,h));c.width=w*k;c.height=h*k;x.drawImage(el,0,0,c.width,c.height);const d=x.getImageData(0,0,c.width,c.height);return q(d.data,d.width,d.height)?.data||null}}
+const rcId=txt=>(String(txt).match(/O-[0-9A-F]{32}/i)||[])[0]?.toUpperCase()||null;
+function parseRcDate(s){const m=String(s||'').match(/(\d+)\.(\d+)\.(\d{4})\s+(\d+):(\d+)/);return m?new Date(+m[3],m[2]-1,+m[1],+m[4],+m[5]).getTime():(isNaN(Date.parse(s))?null:Date.parse(s))}
+async function lookupReceipt(id){
+ const r=await fetch('https://ekasa.financnasprava.sk/mdu/api/v1/opd/receipt/find',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({receiptId:id})});
+ if(!r.ok)throw new Error('HTTP '+r.status);const j=await r.json(),rc=j.receipt;if(!rc)throw new Error('doklad sa nenašiel');
+ const items=(rc.items||[]).filter(i=>i.quantity>0),fuel=items.filter(i=>/nafta|diesel|benz|natural|natur|oktan|e10|lpg|autoplyn|motorin|\b9[58]\b/i.test(i.name||''));
+ const it=(fuel.length?fuel:items).reduce((b,i)=>!b||i.price>b.price?i:b,null);
+ return{date:parseRcDate(rc.issueDate),total:it?r2(it.price):rc.totalPrice??null,liters:it?r2(it.quantity,2):null,ppl:it?r2(it.price/it.quantity,3):null}}
+function scanReceipt(done){
+ let stream=null;modal(`<h3>Naskenujte QR kód z fiškálneho bloku</h3><video id="qv" playsinline muted style="width:100%;border-radius:8px;background:#000"></video><div class="msg" id="qs">Spúšťam fotoaparát…</div>
+  <label>…alebo odfoťte / vyberte fotku bloku</label><input type="file" accept="image/*" capture="environment" id="qf">`);
+ const st=t=>{const e=$('#qs');if(e)e.textContent=t},on=()=>$('#modal').classList.contains('on'),stop=()=>stream?.getTracks().forEach(t=>t.stop());
+ const mc=$('#mc'),oc=mc.onclick;mc.onclick=()=>{stop();oc()};
+ const finish=async raw=>{stop();const id=rcId(raw);
+  if(!id){st('QR kód nie je z pokladničného dokladu (nenašiel sa identifikátor „O-…“). Skúste znova.');return false}
+  st('Načítavam údaje o doklade…');let r={id};
+  try{Object.assign(r,await lookupReceipt(id))}catch(x){r.warn='Doklad '+id+' je rozpoznaný, ale údaje (dátum, litre, cena) sa nepodarilo automaticky načítať ('+(x?.message||x)+'). Vyplňte ich ručne.'}
+  $('#modal').classList.remove('on');done(r);return true};
+ (async()=>{try{const dec=await makeDecoder();
+  $('#qf').onchange=async e=>{const file=e.target.files[0];if(!file)return;st('Hľadám QR kód vo fotke…');const u=URL.createObjectURL(file);
+   try{const im=await new Promise((ok,ko)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=ko;i.src=u});const raw=await dec(im);if(raw)await finish(raw);else st('QR kód sa vo fotke nenašiel, skúste ostrejšiu fotku alebo naskenujte kamerou.')}catch(x){st('Chyba: '+(x?.message||x))}finally{URL.revokeObjectURL(u)}};
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false})}catch{return st('Fotoaparát nie je dostupný (povoľte ho v prehliadači), použite fotku bloku nižšie.')}
+  const v=$('#qv');v.srcObject=stream;await v.play();st('Namierte kameru na QR kód.');
+  while(on()&&stream.active){let raw=null;try{raw=await dec(v)}catch{}if(raw&&await finish(raw))return;await new Promise(r=>setTimeout(r,300))}
+  stop()}catch(x){st('Chyba: '+(x?.message||x))}})()}
+
+/* spotreba L/100 km metódou plná nádrž → plná nádrž */
+function consumption(fills){
+ const out={};let base=null,acc=0,ok=true;
+ for(const x of [...fills].sort((a,b)=>a.ts-b.ts||a.km-b.km)){
+  if(x.liters==null){if(x.full){base=x.km;acc=0;ok=true}else ok=false;continue}
+  acc+=x.liters;
+  if(x.full){if(base!=null&&ok&&x.km>base)out[x.id]={c:acc/(x.km-base)*100,d:x.km-base,l:acc};base=x.km;acc=0;ok=true}}
+ return out}
+function chart(pts,unit,dec){
+ if(pts.length<2)return '<p class="msg">Na graf treba aspoň 2 údaje.</p>';
+ const W=640,H=230,L=48,R=12,T=14,B=28,xs=pts.map(p=>p.x),ys=pts.map(p=>p.y);let x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+ if(y0===y1){y0-=1;y1+=1}const pd=(y1-y0)*.12;y0=Math.max(0,y0-pd);y1+=pd;if(x0===x1)x1=x0+1;
+ const X=x=>L+(x-x0)/(x1-x0)*(W-L-R),Y=y=>T+(1-(y-y0)/(y1-y0))*(H-T-B),d=t=>{const q=new Date(t);return `${q.getDate()}.${q.getMonth()+1}.${String(q.getFullYear()).slice(2)}`};
+ const ticks=[0,1,2,3].map(i=>y0+(y1-y0)*i/3);
+ return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img">${ticks.map(v=>`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e4e7ec"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end" font-size="11" fill="#667085">${fn(v,dec)}</text>`).join('')}
+ <text x="${L}" y="${H-8}" font-size="11" fill="#667085">${d(x0)}</text><text x="${W-R}" y="${H-8}" text-anchor="end" font-size="11" fill="#667085">${d(x1)}</text><text x="${W/2}" y="${H-8}" text-anchor="middle" font-size="11" fill="#667085">${unit}</text>
+ <polyline fill="none" stroke="#1f6feb" stroke-width="2" points="${pts.map(p=>X(p.x)+','+Y(p.y)).join(' ')}"/>
+ ${pts.map(p=>`<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="4" fill="#1f6feb"><title>${d(p.x)}: ${fn(p.y,dec)} ${unit}</title></circle>`).join('')}</svg>`}
+function vFl(){
+ const fs=cache.f.filter(x=>!flCar||x.vehicleId===flCar),cons=consumption(fs.length&&flCar?fs:[]),
+  perCar=flCar?null:cache.v.map(v=>consumption(cache.f.filter(x=>x.vehicleId===v.id)));
+ const cm=flCar?cons:Object.assign({},...perCar),cv=Object.values(cm),asc=[...fs].sort((a,b)=>a.ts-b.ts);
+ const L=fs.reduce((a,x)=>a+(x.liters||0),0),E=fs.reduce((a,x)=>a+(x.total||0),0),pp=fs.filter(x=>x.ppl!=null),
+  avgP=pp.length?pp.reduce((a,x)=>a+x.ppl,0)/pp.length:null,dl=cv.reduce((a,x)=>a+x.l,0),dd=cv.reduce((a,x)=>a+x.d,0);
+ const can=x=>isAdmin()||x.userId===me.uid;
+ $('#app').innerHTML=`<div class="card"><label style="margin-top:0">Auto (SPZ)</label><select id="fc"><option value="">Všetky</option>${opts(flCar)}</select>
+ <div class="msg">Tankovaní: <b>${fs.length}</b> · Litre: <b>${fn(L,1)} l</b> · Spolu: <b>${fn(E)} €</b> · Priem. cena: <b>${fn(avgP,3)} €/l</b></div>
+ <div class="msg">Priemerná spotreba: <span class="big">${dd?fn(dl/dd*100):'–'}</span> l/100 km${cv.length?` <span class="msg">(z ${cv.length} úsekov, ${fkm(dd)} km)</span>`:''}</div></div>
+ <div class="card"><h2>Vývoj ceny za liter</h2>${chart(asc.filter(x=>x.ppl!=null).map(x=>({x:x.ts,y:x.ppl})),'€/l',3)}</div>
+ <div class="card"><h2>Spotreba (l/100 km)</h2>${chart(asc.filter(x=>cm[x.id]).map(x=>({x:x.ts,y:cm[x.id].c})),'l/100 km',2)}
+ <div class="msg">Počíta sa metódou plná nádrž → plná nádrž: litre od predchádzajúcej plnej nádrže ÷ prejdené km. Vyžaduje litre a stav tachometra pri každom tankovaní${flCar?'':' (počíta sa pre každé auto zvlášť)'}.</div></div>
+ <div class="card tw">${fs.length?`<table><tr><th>Dátum</th><th>SPZ</th><th>Vodič</th><th class="n">Km</th><th class="n">Litre</th><th class="n">€/l</th><th class="n">Celkom €</th><th>Plná</th><th class="n">Spotreba</th><th>GPS</th><th>Foto</th><th></th></tr>
+ ${fs.map(x=>`<tr><td>${fdt(x.ts)}</td><td><b>${esc(fmtPlate(plateOf(x)))}</b></td><td>${esc(x.userName)}</td><td class="n">${fkm(x.km)}</td><td class="n">${fn(x.liters)}</td><td class="n">${fn(x.ppl,3)}</td><td class="n">${fn(x.total)}</td><td>${x.full?'áno':'nie'}</td>
+ <td class="n">${cm[x.id]?`<b>${fn(cm[x.id].c)}</b> <span class="msg">/${fkm(cm[x.id].d)} km</span>`:'–'}</td><td>${mapl(x)}</td><td>${x.photo?`<a href="#" data-fi="${x.id}">foto</a>`:'<span class="msg">–</span>'}</td>
+ <td>${can(x)?`<a href="#" class="er" data-fd="${x.id}">zmazať</a>`:''}</td></tr>`).join('')}</table>`:'<p class="msg">Zatiaľ žiadne tankovania.</p>'}</div>`;
+ $('#fc').onchange=e=>{flCar=e.target.value;vFl()};
+ document.querySelectorAll('[data-fi]').forEach(a=>a.onclick=e=>{e.preventDefault();const x=cache.f.find(y=>y.id===a.dataset.fi);modal(`<h3>${esc(fmtPlate(plateOf(x)))} – tankovanie</h3><p>${fdt(x.ts)} · ${fkm(x.km)} km</p><img src="${x.photo}">`)});
+ document.querySelectorAll('[data-fd]').forEach(a=>a.onclick=send(async e=>{e.preventDefault();if(confirm('Naozaj zmazať tankovanie?')){await deleteDoc(doc(db,'fuel',a.dataset.fd));render()}}))}

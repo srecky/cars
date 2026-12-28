@@ -21,3 +21,7 @@ Settings → Pages → Deploy from branch → `main` / root. Adresa: https://sre
 - Samoregistrácia nič nedá: bez profilu v `users` a `active=true` pravidlá zamietnu všetky dáta.
 - Účty sa nemažú, len deaktivujú (zmazanie z Authentication je možné ručne v konzole).
 - Vodič vidí len svoje jazdy (vynucujú pravidlá), admin všetky.
+
+## Tankovanie
+- Po zmene treba znova vložiť `firestore.rules` (pribudla kolekcia `fuel`) a dať Publish.
+- QR z bloku: aplikácia z QR prečíta len identifikátor dokladu (`O-…`) a dátum/litre/cenu sa pokúsi dohľadať vo Finančnej správe (eKasa). Ak to prehliadač/sieť nedovolí, údaje sa vyplnia ručne.

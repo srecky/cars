@@ -18,6 +18,20 @@ async function shrink(file,max=900){const u=URL.createObjectURL(file);try{const 
  return c.toDataURL('image/jpeg',.65)}finally{URL.revokeObjectURL(u)}}
 const gps=()=>new Promise(ok=>{if(!navigator.geolocation)return ok(null);
  navigator.geolocation.getCurrentPosition(p=>ok({lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy}),()=>ok(null),{enableHighAccuracy:true,timeout:20000,maximumAge:0})});
+/* ---------- OCR stavu km (Tesseract.js, v prehliadači) ---------- */
+let tess;const loadTess=()=>tess??=new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';s.onload=()=>ok(window.Tesseract);s.onerror=()=>{tess=null;ko(new Error('OCR sa nepodarilo načítať'))};document.head.appendChild(s)});
+async function prepCanvases(dataUrl){const im=await new Promise((ok,ko)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=ko;i.src=dataUrl});
+ const k=Math.min(2,1400/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+ const x=c.getContext('2d');x.drawImage(im,0,0,c.width,c.height);const d=x.getImageData(0,0,c.width,c.height),p=d.data,g=new Uint8Array(c.width*c.height),h=new Array(256).fill(0);
+ for(let i=0,j=0;i<p.length;i+=4,j++){const v=(p[i]*.3+p[i+1]*.59+p[i+2]*.11)|0;g[j]=v;h[v]++}
+ const n=g.length;let lo=0,hi=255,s=0;while(lo<255&&(s+=h[lo])<n*.02)lo++;s=0;while(hi>0&&(s+=h[hi])<n*.02)hi--;const sc=255/Math.max(1,hi-lo);
+ const mk=inv=>{const o=document.createElement('canvas');o.width=c.width;o.height=c.height;const ox=o.getContext('2d'),od=ox.createImageData(c.width,c.height);
+  for(let i=0,j=0;i<od.data.length;i+=4,j++){let v=Math.max(0,Math.min(255,(g[j]-lo)*sc));if(inv)v=255-v;od.data[i]=od.data[i+1]=od.data[i+2]=v;od.data[i+3]=255}ox.putImageData(od,0,0);return o};
+ return [mk(false),mk(true)]}
+export const pickKm=txt=>{const m=(txt.match(/\d{4,7}/g)||[]);return m.length?m.reduce((b,x)=>x.length>b.length?x:b):null};
+async function ocrKm(dataUrl){const T=await loadTess(),cs=await prepCanvases(dataUrl),w=await T.createWorker('eng');
+ try{await w.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'11'});let best=null;
+  for(const c of cs){const {data}=await w.recognize(c),v=pickKm(data.text||'');if(v&&(!best||v.length>best.length))best=v}return best}finally{await w.terminate()}}
 function modal(h){$('#mb').innerHTML=h+'<button class="s" id="mc">Zavrieť</button>';$('#modal').classList.add('on');$('#mc').onclick=()=>$('#modal').classList.remove('on')}
 $('#modal').onclick=e=>{if(e.target.id==='modal')e.target.classList.remove('on')};
 
@@ -85,7 +99,10 @@ function vTrip(){
 function bind(f,k){f.f.onchange=async()=>{const file=f.f.files[0];if(!file)return;const g=$('.g',f);g.className='msg g';g.textContent='Zachytávam GPS…';
  const [photo,pos]=await Promise.all([shrink(file),gps()]);cap[k]={photo,pos,ts:Date.now()};
  const im=$('.thumb',f);im.src=photo;im.classList.remove('hid');im.onclick=()=>modal(`<img src="${photo}">`);
- g.innerHTML=pos?`<span class="ok">✔ GPS: ${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)} (±${Math.round(pos.acc)} m)</span>`:'<span class="er">✖ GPS nedostupné (povoľte polohu v prehliadači). Záznam sa uloží bez GPS.</span>'}}
+ const ocr=f.ocr??=f.km.insertAdjacentHTML('afterend','<div class="msg o"></div>')??$('.o',f);
+ g.innerHTML=pos?`<span class="ok">✔ GPS: ${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)} (±${Math.round(pos.acc)} m)</span>`:'<span class="er">✖ GPS nedostupné (povoľte polohu v prehliadači). Záznam sa uloží bez GPS.</span>';
+ if(f.km.value){ocr.textContent='';return}ocr.className='msg o';ocr.textContent='Rozpoznávam stav km z fotky…';
+ try{const v=await ocrKm(photo);if(v&&!f.km.value){f.km.value=v;ocr.className='msg o ok';ocr.textContent=`Rozpoznané: ${v} km – skontrolujte a podľa potreby opravte.`}else ocr.textContent=v?'':'Stav km sa nepodarilo rozpoznať, zadajte ho ručne.'}catch(x){ocr.textContent='Rozpoznanie nie je dostupné, zadajte stav km ručne.'}}}
 async function snap(f){const b=$('button.p',f);b.disabled=true;const g=$('.g',f);g.className='msg g';g.textContent='Zachytávam GPS…';const pos=await gps();b.disabled=false;return{photo:null,pos,ts:Date.now()}}
 const pt=c=>({ts:c.ts,lat:c.pos?.lat??null,lon:c.pos?.lon??null,acc:c.pos?.acc??null,photo:c.photo||null});
 async function saveStart(f){const c=cap.s||await snap(f);const km=+f.km.value,id=f.v.value,lk=lastKm(id);

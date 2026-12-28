@@ -215,14 +215,14 @@ function vFuel(){
   <div class="row"><div><label>Litre – nepovinné</label><input name="l" inputmode="decimal" placeholder="napr. 42,5"></div>
   <div><label>Cena za liter (€) – nepovinné</label><input name="pl" inputmode="decimal" placeholder="napr. 1,659"></div>
   <div><label>Celkom (€) – nepovinné</label><input name="tt" inputmode="decimal"></div></div>
-  <button class="p" style="width:100%">Uložiť tankovanie</button></form></div>`;
+  <div class="msg cp"></div><button class="p" style="width:100%">Uložiť tankovanie</button></form></div>`;
  const f=$('#ff'),lk='lastCar_'+me.uid;let rid=null;
  try{const sv=localStorage.getItem(lk);if(sv&&[...f.v.options].some(o=>o.value===sv))f.v.value=sv}catch{}
  const hint=()=>{const k=lastKm(f.v.value);f.km.placeholder=k!=null?`posledný známy stav z jázd: ${k}`:''};f.v.onchange=()=>{try{localStorage.setItem(lk,f.v.value)}catch{}hint()};hint();
  const calc=src=>{const l=num(f.l.value),p=num(f.pl.value),t=num(f.tt.value);
   if(src!=='tt'&&l&&p)f.tt.value=r2(l*p);else if(src==='tt'&&l&&t)f.pl.value=r2(t/l,3)};
  f.l.oninput=()=>calc('l');f.pl.oninput=()=>calc('pl');f.tt.oninput=()=>calc('tt');
- bind(f,'fu');
+ bind(f,'fu');for(const n of ['v','d','km','l'])f[n].addEventListener('input',()=>consPreview(f));f.v.addEventListener('change',()=>consPreview(f));
  $('#qr').onclick=()=>scanReceipt(r=>{rid=r.id;const m=$('#qm');
   if(r.date)f.d.value=loc(r.date);if(r.liters!=null)f.l.value=String(r.liters).replace('.',',');if(r.ppl!=null)f.pl.value=String(r.ppl).replace('.',',');if(r.total!=null)f.tt.value=String(r.total).replace('.',',');
   m.className='msg '+(r.warn?'er':'ok');m.textContent=r.warn||'Údaje z bloku načítané – skontrolujte ich.'});
@@ -275,6 +275,17 @@ function consumption(fills){
   if(prev&&x.liters&&x.km>prev.km)out[x.id]={c:x.liters/(x.km-prev.km)*100,d:x.km-prev.km,l:x.liters};
   prev=x}
  return out}
+function consPreview(f,excl){
+ const el=$('.cp',f),id=f.v.value,ts=new Date(f.d.value).getTime(),km=+f.km.value,l=num(f.l.value);
+ if(!id||!ts||!f.km.value){el.textContent='';return}
+ const list=cache.f.filter(x=>x.vehicleId===id&&x.id!==excl).concat({id:'__n',vehicleId:id,ts,km,liters:l}),o=consumption(list),
+  srt=list.sort((a,b)=>a.ts-b.ts||a.km-b.km),i=srt.findIndex(x=>x.id==='__n'),prev=srt[i-1],nx=srt[i+1];let h='';
+ if(!prev)h='Spotreba: ide o prvé tankovanie auta, nie je s čím porovnať.';
+ else if(km<=prev.km)h=`<span class="er">Stav ${fkm(km)} km nie je vyšší ako pri predchádzajúcom tankovaní (${fdt(prev.ts)}, ${fkm(prev.km)} km).</span>`;
+ else if(!l)h='Spotreba: zadajte litre.';
+ else h=`Spotreba: <b class="ok">${fn(o.__n.c)} l/100 km</b> (${fn(l)} l ÷ ${fkm(km-prev.km)} km od ${fdt(prev.ts)})`;
+ if(nx&&o[nx.id])h+=`<br>Nasledujúce tankovanie (${fdt(nx.ts)}) sa prepočíta na <b>${fn(o[nx.id].c)} l/100 km</b>.`;
+ el.innerHTML=h}
 function chart(pts,unit,dec){
  if(pts.length<2)return '<p class="msg">Na graf treba aspoň 2 údaje.</p>';
  const W=640,H=230,L=48,R=12,T=14,B=28,xs=pts.map(p=>p.x),ys=pts.map(p=>p.y);let x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
@@ -300,7 +311,24 @@ function vFl(){
  <div class="msg">Počíta sa ako natankované litre ÷ km prejdené od predchádzajúceho tankovania (prvé tankovanie auta spotrebu nemá). Vyžaduje litre a stav tachometra pri každom tankovaní${flCar?'':' (počíta sa pre každé auto zvlášť)'}.</div></div>
  <div class="card tw">${fs.length?`<table><tr><th>Dátum</th><th>SPZ</th><th>Vodič</th><th class="n">Km</th><th class="n">Litre</th><th class="n">€/l</th><th class="n">Celkom €</th><th class="n">Spotreba</th><th>GPS</th><th>Foto</th><th></th></tr>
  ${fs.map(x=>`<tr><td>${fdt(x.ts)}</td><td><b>${esc(fmtPlate(plateOf(x)))}</b></td><td>${esc(x.userName)}</td><td class="n">${fkm(x.km)}</td><td class="n">${fn(x.liters)}</td><td class="n">${fn(x.ppl,3)}</td><td class="n">${fn(x.total)}</td> <td class="n">${cm[x.id]?`<b>${fn(cm[x.id].c)}</b> <span class="msg">/${fkm(cm[x.id].d)} km</span>`:'–'}</td><td>${mapl(x)}</td><td>${x.photo?`<a href="#" data-fi="${x.id}">foto</a>`:'<span class="msg">–</span>'}</td>
- <td>${can(x)?`<a href="#" class="er" data-fd="${x.id}">zmazať</a>`:''}</td></tr>`).join('')}</table>`:'<p class="msg">Zatiaľ žiadne tankovania.</p>'}</div>`;
+ <td>${can(x)?`<a href="#" data-fe="${x.id}">upraviť</a> · <a href="#" class="er" data-fd="${x.id}">zmazať</a>`:''}</td></tr>`).join('')}</table>`:'<p class="msg">Zatiaľ žiadne tankovania.</p>'}</div>`;
  $('#fc').onchange=e=>{flCar=e.target.value;vFl()};
  document.querySelectorAll('[data-fi]').forEach(a=>a.onclick=e=>{e.preventDefault();const x=cache.f.find(y=>y.id===a.dataset.fi);modal(`<h3>${esc(fmtPlate(plateOf(x)))} – tankovanie</h3><p>${fdt(x.ts)} · ${fkm(x.km)} km</p><img src="${x.photo}">`)});
+ document.querySelectorAll('[data-fe]').forEach(a=>a.onclick=e=>{e.preventDefault();editFuel(cache.f.find(y=>y.id===a.dataset.fe))});
  document.querySelectorAll('[data-fd]').forEach(a=>a.onclick=send(async e=>{e.preventDefault();if(confirm('Naozaj zmazať tankovanie?')){await deleteDoc(doc(db,'fuel',a.dataset.fd));render()}}))}
+
+function editFuel(x){
+ modal(`<h3>Upraviť tankovanie</h3><form id="fe"><label>Auto (SPZ)</label><select name="v" required>${opts(x.vehicleId)}</select>
+  <label>Dátum a čas tankovania</label><input name="d" type="datetime-local" required value="${loc(x.ts)}">
+  <label>Stav tachometra (km)</label><input name="km" type="number" inputmode="numeric" min="0" required value="${x.km}">
+  <div class="row"><div><label>Litre</label><input name="l" inputmode="decimal" value="${x.liters??''}"></div><div><label>Cena za liter (€)</label><input name="pl" inputmode="decimal" value="${x.ppl??''}"></div>
+  <div><label>Celkom (€)</label><input name="tt" inputmode="decimal" value="${x.total??''}"></div></div>
+  <div class="msg cp"></div><button class="p">Uložiť zmeny</button></form>`);
+ const f=$('#fe');
+ const calc=src=>{const l=num(f.l.value),p=num(f.pl.value),t=num(f.tt.value);if(src!=='tt'&&l&&p)f.tt.value=r2(l*p);else if(src==='tt'&&l&&t)f.pl.value=r2(t/l,3)};
+ f.l.addEventListener('input',()=>calc('l'));f.pl.addEventListener('input',()=>calc('pl'));f.tt.addEventListener('input',()=>calc('tt'));
+ for(const n of ['v','d','km','l'])f[n].addEventListener('input',()=>consPreview(f,x.id));f.v.addEventListener('change',()=>consPreview(f,x.id));consPreview(f,x.id);
+ f.onsubmit=send(async e=>{e.preventDefault();const ts=new Date(f.d.value).getTime();if(!ts)return alert('Neplatný dátum.');
+  let l=num(f.l.value),p=num(f.pl.value),t=num(f.tt.value);if(l&&p&&t==null)t=r2(l*p);if(l&&t&&p==null)p=r2(t/l,3);
+  await updateDoc(doc(db,'fuel',x.id),{vehicleId:f.v.value,plate:cache.v.find(v=>v.id===f.v.value).plate,ts,km:+f.km.value,liters:l,ppl:p,total:t});
+  $('#modal').classList.remove('on');render()})}

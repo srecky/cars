@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function signed()  { return request.auth != null
+                           && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+                           && profile().active == true; }
+    function admin()   { return signed() && profile().role == 'admin'; }
+
+    match /users/{uid} {
+      // každý prihlásený číta svoj profil, admin všetky
+      allow read: if request.auth != null && (request.auth.uid == uid || admin());
+      // používateľov zakladá len admin
+      allow create: if admin();
+      // admin mení všetko; vodič iba svoje meno/nastavenia (nie rolu, nie aktívnosť, nie email)
+      allow update: if admin()
+        || (signed() && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'settings']));
+      // nikto nemaže účty (admin účet deaktivuje)
+      allow delete: if false;
+    }
+
+    match /vehicles/{id} {
+      allow read: if signed();
+      allow write: if admin();
+    }
+
+    match /trips/{id} {
+      allow read: if signed();
+      allow create: if signed() && request.resource.data.userId == request.auth.uid;
+      allow update: if admin()
+        || (signed() && resource.data.userId == request.auth.uid
+            && request.resource.data.userId == request.auth.uid);
+      // vodič môže zrušiť len svoju neukončenú jazdu; admin mazať čokoľvek
+      allow delete: if admin()
+        || (signed() && resource.data.userId == request.auth.uid && resource.data.end == null);
+    }
+  }
+}

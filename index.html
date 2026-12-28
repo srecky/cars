@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="sk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1f6feb">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon.svg">
+<title>Evidencia km</title>
+<style>
+:root{--b:#1f6feb;--bg:#f4f6f8;--c:#fff;--t:#1b1f24;--m:#667085;--l:#e4e7ec;--ok:#12803c;--er:#c62828}
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--t)}
+header{background:var(--b);color:#fff;padding:12px 16px;font-weight:600;font-size:18px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+header small{font-weight:400;font-size:13px;opacity:.9}header button{background:#fff3;color:#fff;border:0;border-radius:6px;padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
+nav{display:flex;background:var(--c);border-bottom:1px solid var(--l);position:sticky;top:0;z-index:5;overflow-x:auto}
+nav button{flex:1;min-width:72px;padding:12px 6px;border:0;background:none;font:inherit;color:var(--m);border-bottom:3px solid transparent;cursor:pointer;white-space:nowrap}
+nav button.on{color:var(--b);border-color:var(--b);font-weight:600}
+main{max-width:1000px;margin:0 auto;padding:14px}
+.card{background:var(--c);border:1px solid var(--l);border-radius:12px;padding:14px;margin-bottom:14px}
+h2{margin:0 0 10px;font-size:17px}h3{margin:0 0 6px;font-size:15px}
+label{display:block;font-size:13px;color:var(--m);margin:10px 0 4px}
+input,select{width:100%;padding:11px;border:1px solid #cfd4dc;border-radius:8px;font:inherit;background:#fff}
+button.p,button.s,button.d{padding:11px 16px;border-radius:8px;border:1px solid var(--b);font:inherit;cursor:pointer;margin-top:12px}
+button.p{background:var(--b);color:#fff}button.s{background:#fff;color:var(--b)}button.d{background:#fff;color:var(--er);border-color:var(--er)}
+button.sm{margin:0;padding:6px 10px;font-size:13px}
+button:disabled{opacity:.5}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{flex:1}
+.msg{font-size:13px;margin-top:6px;color:var(--m)}.ok{color:var(--ok)}.er{color:var(--er)}
+.thumb{width:100%;max-height:180px;object-fit:cover;border-radius:8px;margin-top:8px;cursor:pointer}
+.tw{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px 6px;border-bottom:1px solid var(--l);text-align:left;white-space:nowrap}th{color:var(--m);font-weight:600;font-size:12px}
+td.n,th.n{text-align:right}a{color:var(--b)}
+.seg{display:flex;border:1px solid var(--b);border-radius:8px;overflow:hidden;margin:8px 0}
+.seg button{flex:1;border:0;background:#fff;color:var(--b);padding:9px;font:inherit;cursor:pointer}.seg button.on{background:var(--b);color:#fff}
+.badge{display:inline-block;background:#fff4e5;color:#b25e00;border-radius:6px;padding:1px 8px;font-size:12px}
+.big{font-size:22px;font-weight:700}
+#modal{position:fixed;inset:0;background:#000c;display:none;align-items:center;justify-content:center;z-index:20;padding:12px}
+#modal.on{display:flex}#modal .in{background:#fff;border-radius:12px;max-width:640px;width:100%;max-height:92vh;overflow:auto;padding:14px}
+#modal img{width:100%;border-radius:8px;margin-bottom:8px}
+.hid{display:none}.login{max-width:380px;margin:40px auto}
+</style></head><body>
+<header><span>🚗 Evidencia km</span><span id="who"></span></header>
+<nav id="nav" class="hid"></nav>
+<main id="app"><p class="msg">Načítavam…</p></main>
+<div id="modal"><div class="in" id="mb"></div></div>
+<script type="module" src="app.js"></script>
+</body></html>

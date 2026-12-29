@@ -150,13 +150,13 @@ function vSum(){
  let h=`<div class="seg">${Object.entries(P).map(([k,v])=>`<button data-p="${k}" class="${k===sumPer?'on':''}">${v}</button>`).join('')}</div>`;
   if(!cache.v.length)h+='<div class="card">Zatiaľ žiadne autá.</div>';
  for(const v of cache.v){const ts=cache.t.filter(t=>t.end&&t.vehicleId===v.id),g={};
-  const fs=cache.f.filter(x=>x.vehicleId===v.id),z=()=>({n:0,km:0,fn:0,l:0,e:0});
+  const fs=cache.f.filter(x=>x.vehicleId===v.id),z=()=>({n:0,km:0,fn:0,l:0,e:0,fl:[]}),cm=consumption(fs);
   ts.forEach(t=>{const k=keyf[sumPer](new Date(t.start.ts));(g[k]??=z());g[k].n++;g[k].km+=t.distance});
-  fs.forEach(x=>{const k=keyf[sumPer](new Date(x.ts));(g[k]??=z());g[k].fn++;g[k].l+=x.liters||0;g[k].e+=x.total||0});
+  fs.forEach(x=>{const k=keyf[sumPer](new Date(x.ts));(g[k]??=z());g[k].fn++;g[k].fl.push(x);g[k].l+=x.liters||0;g[k].e+=x.total||0});
   const tot=ts.reduce((a,t)=>a+t.distance,0),fl=fs.reduce((a,x)=>a+(x.liters||0),0),fe=fs.reduce((a,x)=>a+(x.total||0),0),ks=Object.keys(g).sort().reverse();
   h+=`<div class="card tw"><h2>${esc(fmtPlate(v.plate))}${v.name?' – '+esc(v.name):''}</h2><div class="msg">Spolu: <span class="big">${fkm(tot)} km</span> · ${ts.length} jazd</div>
-  <div class="msg">Tankovanie: <b>${fs.length}×</b> · <b>${fn(fl,1)} l</b> · <b>${fn(fe)} €</b></div>
-  ${ks.length?`<table><tr><th>${P[sumPer]}</th><th class="n">Jazd</th><th class="n">Prejdené km</th><th class="n">Tankovaní</th><th class="n">Litre</th><th class="n">Cena €</th></tr>${ks.map(k=>`<tr><td>${lbl(sumPer,k)}</td><td class="n">${g[k].n}</td><td class="n"><b>${fkm(g[k].km)}</b></td><td class="n">${g[k].fn}</td><td class="n">${fn(g[k].l,1)}</td><td class="n">${fn(g[k].e)}</td></tr>`).join('')}</table>`:'<p class="msg">Bez jazd.</p>'}</div>`}
+  <div class="msg">Tankovanie: <b>${fs.length}×</b> · <b>${fn(fl,1)} l</b> · <b>${fn(fe)} €</b> · priem. spotreba: <b>${agg(fs,cm).c!=null?fn(agg(fs,cm).c)+' l/100 km':'–'}</b></div>
+  ${ks.length?`<table><tr><th>${P[sumPer]}</th><th class="n">Jazd</th><th class="n">Prejdené km</th><th class="n">Tankovaní</th><th class="n">Litre</th><th class="n">Cena €</th><th class="n">Priem. spotreba l/100 km</th></tr>${ks.map(k=>`<tr><td>${lbl(sumPer,k)}</td><td class="n">${g[k].n}</td><td class="n"><b>${fkm(g[k].km)}</b></td><td class="n">${g[k].fn}</td><td class="n">${fn(g[k].l,1)}</td><td class="n">${fn(g[k].e)}</td><td class="n">${(c=>c!=null?`<b>${fn(c)}</b>`:'–')(agg(g[k].fl,cm).c)}</td></tr>`).join('')}</table>`:'<p class="msg">Bez jazd.</p>'}</div>`}
  $('#app').innerHTML=h;document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{sumPer=b.dataset.p;vSum()})}
 
 /* ---------- autá (admin) ---------- */

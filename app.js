@@ -178,10 +178,11 @@ function vUsers(){
  $('#app').innerHTML=`<div class="card"><h2>Pridať používateľa</h2><form id="uf"><label>Meno</label><input name="n" required>
  <label>Email</label><input name="e" type="email" required><label>Dočasné heslo (min. 6 znakov)</label><input name="p" type="text" minlength="6" required autocomplete="off">
  <label>Rola</label><select name="r"><option value="driver">Vodič</option><option value="admin">Admin</option></select><button class="p">Vytvoriť účet</button><div class="msg" id="um"></div></form></div>
- <div class="card tw"><h2>Používatelia</h2><table><tr><th>Meno</th><th>Email</th><th>Rola</th><th>Stav</th><th></th></tr>${cache.u.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td>
+ <div class="card tw"><h2>Používatelia</h2><table><tr><th>Meno</th><th>Email</th><th>Rola</th><th>Stav</th><th></th><th></th></tr>${cache.u.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td>
  <td>${u.id===me.uid?(u.role==='admin'?'admin':'vodič'):`<select data-role="${u.id}"><option value="driver" ${u.role==='driver'?'selected':''}>vodič</option><option value="admin" ${u.role==='admin'?'selected':''}>admin</option></select>`}</td>
  <td>${u.active?'<span class="ok">aktívny</span>':'<span class="er">deaktivovaný</span>'}</td>
- <td>${u.id===me.uid?'':`<button class="s sm" data-act="${u.id}">${u.active?'Deaktivovať':'Aktivovať'}</button>`}</td></tr>`).join('')}</table></div>`;
+ <td>${u.id===me.uid?'':`<button class="s sm" data-act="${u.id}">${u.active?'Deaktivovať':'Aktivovať'}</button>`}</td>
+ <td>${u.id===me.uid?'':`<button class="s sm" data-pw="${u.id}">Obnoviť heslo</button>`}</td></tr>`).join('')}</table></div>`;
  const f=$('#uf');f.onsubmit=async e=>{e.preventDefault();const m=$('#um');m.className='msg';m.textContent='Vytváram…';
   // sekundárna inštancia, aby sa admin neodhlásil
   const sec=initializeApp(firebaseConfig,'sec'+Date.now()),sa=getAuth(sec);
@@ -190,6 +191,8 @@ function vUsers(){
    await signOut(sa);m.className='msg ok';m.textContent='Účet vytvorený. Odovzdajte používateľovi email a dočasné heslo.';f.reset();await load();setTimeout(vUsers,1500)
   }catch(x){m.className='msg er';m.textContent=errTxt(x)}};
  document.querySelectorAll('[data-role]').forEach(s=>s.onchange=send(async()=>{await updateDoc(doc(db,'users',s.dataset.role),{role:s.value});render()}));
+ document.querySelectorAll('[data-pw]').forEach(b=>b.onclick=send(async()=>{const u=cache.u.find(x=>x.id===b.dataset.pw);
+  if(confirm(`Poslať používateľovi ${u.name||u.email} na ${u.email} email s odkazom na nastavenie nového hesla?`)){await sendPasswordResetEmail(auth,u.email);alert('Email na obnovu hesla bol odoslaný.')}}));
  document.querySelectorAll('[data-act]').forEach(b=>b.onclick=send(async()=>{const u=cache.u.find(x=>x.id===b.dataset.act);await updateDoc(doc(db,'users',u.id),{active:!u.active});render()}))}
 
 /* ---------- nastavenia ---------- */

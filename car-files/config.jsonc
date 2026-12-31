@@ -53,7 +53,9 @@
   },
 
   // ---- What a file is (one type per file; stored in the "fileType" column) ----
-  // After changing "values" re-run provisioning/Provision-Library.ps1 (it adds new choices) or edit the column in SharePoint.
+  // The list is MANAGED IN SHAREPOINT (library settings -> column "File type" -> choices). The app reads it
+  // on every online start and keeps a copy for offline use. "values" below is used for provisioning the column
+  // initially and as a fallback when SharePoint has not been read yet.
   "fileTypes": {
     "values": ["Photo - vehicle", "Photo - damage", "Service order", "Diagnostic report", "Invoice", "Other document"],
     "required": true,

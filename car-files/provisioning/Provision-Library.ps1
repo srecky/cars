@@ -38,7 +38,7 @@ if (-not (Get-PnPField -List $list -Identity $c.fileType -ErrorAction SilentlyCo
   $xml = "<Field Type=`"Choice`" Name=`"$($c.fileType)`" StaticName=`"$($c.fileType)`" DisplayName=`"File type`" Format=`"Dropdown`" Indexed=`"TRUE`"><CHOICES>$choices</CHOICES></Field>"
   Add-PnPFieldFromXml -List $list -FieldXml $xml | Out-Null
   Write-Host "created: $($c.fileType)"
-} else { Write-Host "exists: $($c.fileType) (new choices must be added in SharePoint column settings)" }
+} else { Write-Host "exists: $($c.fileType) (manage choices in SharePoint: library settings > column; the app picks them up)" }
 
 # show the columns in the default view
 foreach ($n in @($c.vin, $c.plate, $c.serviceOrder, $c.serviceOrderDate, $c.uploadDate, $c.fileType)) {

@@ -267,6 +267,26 @@ async function renderQueue() {
   }).join('');
 }
 
+/* ------------------------------------------- file types (from SharePoint) */
+const TYPES_KEY = 'cf_filetypes';
+function applyTypes(values) {
+  if (!values?.length) return;
+  CFG.fileTypes.values = values;
+  const bs = $('#batchType').value, ss = $('#sType').value;
+  $('#batchType').innerHTML = typeOptions(bs, '- choose -'); $('#sType').innerHTML = typeOptions(ss, 'Any');
+  renderPending();
+}
+async function refreshFileTypes() {
+  if (!account || !navigator.onLine || !CFG.columns.fileType) return;
+  try {
+    const driveId = await getDriveId();
+    const r = await graph(`/drives/${driveId}/list/columns?$select=name,choice`);
+    const col = r.value.find(c => c.name === CFG.columns.fileType);
+    const vals = col?.choice?.choices;
+    if (vals?.length) { localStorage.setItem(TYPES_KEY, JSON.stringify(vals)); applyTypes(vals); }
+  } catch (e) { console.warn('file types not refreshed', e.message); }
+}
+
 /* --------------------------------------------------------- pending (form) */
 let pending = []; // {blob,name,type,url,fileType}
 let batchDefault = '';
@@ -274,7 +294,8 @@ const FT = () => CFG.fileTypes || { values: [] };
 function defaultType(mime, name) {
   if (batchDefault) return batchDefault;
   const isImg = /^image\//.test(mime || '') || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(name || '');
-  return (isImg ? FT().defaultForImage : FT().defaultForOther) || '';
+  const d = (isImg ? FT().defaultForImage : FT().defaultForOther) || '';
+  return FT().values.includes(d) ? d : '';
 }
 const typeOptions = (sel, blank) => `<option value="">${blank}</option>` + FT().values.map(v => `<option${v === sel ? ' selected' : ''}>${esc(v)}</option>`).join('');
 
@@ -653,7 +674,7 @@ function wire() {
     ({ so: () => $('#sSo').value = v, vin: () => $('#sVin').value = v, plate: () => $('#sPlate').value = v, date: () => $('#sFrom').value = v })[c.dataset.f]();
     doSearch();
   };
-  window.addEventListener('online', () => { netState(); processQueue(); });
+  window.addEventListener('online', () => { netState(); processQueue(); refreshFileTypes(); });
   window.addEventListener('offline', netState);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) processQueue(); });
 }
@@ -663,6 +684,7 @@ async function main() {
   try { CFG = await loadConfig(); } catch (e) { banner('Cannot load config.jsonc: ' + e.message); return; }
   document.title = CFG.ui.appTitle; $('#appTitle').textContent = CFG.ui.appTitle;
   $('meta[name=theme-color]').content = CFG.ui.themeColor;
+  try { const t = JSON.parse(localStorage.getItem(TYPES_KEY) || 'null'); if (t?.length) CFG.fileTypes.values = t; } catch { /* ignore */ }
   $('#inFiles').accept = CFG.files.accept || '*/*';
   $('#uploadDateView').value = fmtDate(ymd());
   wire(); renderPending();
@@ -673,6 +695,7 @@ async function main() {
     }).catch(console.warn);
   }
   await initAuth();
+  refreshFileTypes();
   await renderQueue();
   if (CFG.offline.autoUploadOnStart) processQueue();
 }

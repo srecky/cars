@@ -1152,7 +1152,7 @@ function wire() {
   $('#vin').oninput = e => { const p = e.target.selectionStart; e.target.value = normVin(e.target.value); vinHint(); };
   $('#plate').oninput = e => { e.target.value = e.target.value.toUpperCase(); };
   $('#serviceOrder').oninput = e => { e.target.value = e.target.value.toUpperCase(); };
-  $('#autoScanBtn').onclick = () => startScan('auto');
+  const autoBtn = $('#autoScanBtn'); if (autoBtn) autoBtn.onclick = () => startScan('auto'); // button is commented out in index.html
   $$('.scanbtn').forEach(b => b.onclick = () => startScan(b.dataset.field));
   $('#scanCancel').onclick = () => { scanState?.close(); scanState = null; };
   $('#scanSnap').onclick = snapText;

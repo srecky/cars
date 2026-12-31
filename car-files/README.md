@@ -38,7 +38,7 @@ folder and file-name templates, required fields, upload-date source, image resiz
 barcode formats, offline retry, search limits, locale/title/colour. Changes are picked up on the next online start.
 
 ## 3. How it behaves
-* **Automatic scan**: *Scan car* (or *Scan* next to a field) opens the camera and reads barcodes/QR and, without any button, plate and VIN text from the live picture. A value is filled when read consistently; if several readings are plausible a list is offered. `scan.autoText` in `config.jsonc` switches it off.
+* **Automatic scan**: *Scan* next to the VIN / plate field (the combined *Scan car* button is commented out in `index.html`) opens the camera and reads barcodes/QR and, without any button, the text of the chosen field (plate or VIN) from the live picture. A value is filled when read consistently; if several readings are plausible a list is offered. `scan.autoText` in `config.jsonc` switches it off.
 * **Fields** VIN, plate, service order no., service-order date – always editable. *Scan* opens the live camera
   (barcode/QR); if there is no code → *Photo → OCR* / *Picture → OCR* (camera or gallery). OCR candidates are offered for
   selection; a date found on the order picture pre-fills the date (check it).

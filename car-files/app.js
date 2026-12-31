@@ -490,10 +490,10 @@ function candidates(field, text, ocr = true, strict = false) {
           if (isStd && gi === 0 && districts.length && !districts.includes(w)) return; // known district codes only
           if (gi === groups.length - 1) { // in a located text line only a little junk (EU strip "SK", stray marks) may surround the plate
             const after = t.length - (i + n);
-            if (!strict || (st <= 3 && after <= 3)) hits.push([c + extra - (isStd ? 0 : 0.08 * (acc + w).length) + (strict ? 0.3 * after + 0.2 * Math.max(0, st - 2) : 0), acc + w]); // personalised: longer reading preferred
+            if (!strict || (st <= 3 && after <= 3)) hits.push([c + extra - (isStd ? 0 : 0.08 * (acc + w).length) + (strict ? 0.4 * after + 0.4 * st : 0), acc + w]); // personalised: longer reading preferred
             return;
           }
-          for (let gap = 0; gap <= maxGap; gap++) walk(t, i + n + gap, gi + 1, acc + w, c + gap * 1.5, f, st);
+          for (let gap = 0; gap <= maxGap; gap++) walk(t, i + n + gap, gi + 1, acc + w, c + gap * 0.3, f, st); // the emblem sits between the groups: a small gap is expected
         };
         for (const line of up.split(/\r?\n/)) { const t = line.replace(/[^A-Z0-9]/g, ''); for (let i = 0; i < t.length; i++) walk(t, i, 0, '', 0, 0, i); }
       }
@@ -534,6 +534,15 @@ async function ocrSource(src, sw, sh, field, opts = {}) {
   const k = opts.line ? Math.min(3, Math.max(1, 1400 / sw)) : Math.min(Math.max(1, 1000 / Math.max(sw, sh)), CFG.ocr.maxImageDimension / Math.max(sw, sh), 2);
   const c = document.createElement('canvas'); c.width = Math.round(sw * k); c.height = Math.round(sh * k);
   const g = c.getContext('2d'); g.filter = (opts.invert ? 'grayscale(1) invert(1) contrast(1.4)' : 'grayscale(1) contrast(1.4)'); g.drawImage(src, 0, 0, c.width, c.height);
+  if (opts.bin) { // black/white by Otsu threshold: removes colour, emblem shading and dirt
+    const im = g.getImageData(0, 0, c.width, c.height), d = im.data, hist = new Array(256).fill(0);
+    for (let i = 0; i < d.length; i += 4) hist[d[i]]++;
+    let tot = d.length / 4, sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+    let wb = 0, sb = 0, best = 0, t0 = 128;
+    for (let t = 0; t < 256; t++) { wb += hist[t]; if (!wb) continue; const wf = tot - wb; if (!wf) break; sb += t * hist[t]; const mb = sb / wb, mf = (sum - sb) / wf, v = wb * wf * (mb - mf) * (mb - mf); if (v > best) { best = v; t0 = t; } }
+    for (let i = 0; i < d.length; i += 4) { const v = d[i] > t0 ? 255 : 0; d[i] = d[i + 1] = d[i + 2] = v; }
+    g.putImageData(im, 0, 0);
+  }
   const w = await getOcr();
   // text line (located region): single line, letters/digits only; whole picture: sparse text, no restriction
   await w.setParameters({
@@ -601,12 +610,147 @@ function findTextRegions(bmp, aMin, aMax, maxN = 10) {
     return { x: x0, y: y0, w: Math.min(bmp.width - x0, (b.w + 2 * mx) / sc), h: Math.min(bmp.height - y0, (b.h + 2 * my) / sc) };
   });
 }
+// Plates are bright, low-saturation rectangles (white background) with dark characters. Find such blobs
+// (excludes the blue EU strip), measure their tilt and return them for OCR.
+function findPlateRects(bmp) {
+  const sc = Math.min(1, 480 / bmp.width), w = Math.round(bmp.width * sc), h = Math.round(bmp.height * sc);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data, gray = new Uint8Array(w * h), sat = new Uint8Array(w * h);
+  const hist = new Array(256).fill(0);
+  for (let i = 0; i < w * h; i++) { const r = px[i * 4], gg = px[i * 4 + 1], b = px[i * 4 + 2]; gray[i] = (r + gg + b) / 3; sat[i] = Math.max(r, gg, b) - Math.min(r, gg, b); hist[gray[i]]++; }
+  // Otsu threshold
+  let tot = w * h, sumAll = 0; for (let i = 0; i < 256; i++) sumAll += i * hist[i];
+  let wb = 0, sb = 0, best = 0, otsu = 128;
+  for (let t = 0; t < 256; t++) { wb += hist[t]; if (!wb) continue; const wf = tot - wb; if (!wf) break; sb += t * hist[t]; const mb = sb / wb, mf = (sumAll - sb) / wf, v = wb * wf * (mb - mf) * (mb - mf); if (v > best) { best = v; otsu = t; } }
+  const out = [], seenKey = new Set();
+  for (const thr of [otsu, Math.max(90, otsu * 0.8)]) {
+    const mask = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) mask[i] = gray[i] >= thr && sat[i] < 70 ? 1 : 0;
+    // close small gaps (characters, dirt) with a 5x1 horizontal + 1x5 vertical dilation then erosion is costly; use dilate only for labeling
+    const lab = new Int32Array(w * h), stack = new Int32Array(w * h), order = new Int32Array(w * h);
+    let nl = 0;
+    for (let y0 = 0; y0 < h; y0++) for (let x0 = 0; x0 < w; x0++) {
+      const i0 = y0 * w + x0; if (!mask[i0] || lab[i0]) continue;
+      nl++; let sp = 0; stack[sp++] = i0; lab[i0] = nl;
+      let area = 0, minx = x0, maxx = x0, miny = y0, maxy = y0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+      let tl = [x0, y0, 1e9], br = [x0, y0, -1e9], tr = [x0, y0, -1e9], bl = [x0, y0, 1e9];
+      while (sp) {
+        const i = stack[--sp], x = i % w, y = (i - x) / w; order[area] = i; area++;
+        if (x + y < tl[2]) tl = [x, y, x + y]; if (x + y > br[2]) br = [x, y, x + y]; if (x - y > tr[2]) tr = [x, y, x - y]; if (x - y < bl[2]) bl = [x, y, x - y]; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+        if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y;
+        if (x > 0 && mask[i - 1] && !lab[i - 1]) { lab[i - 1] = nl; stack[sp++] = i - 1; }
+        if (x < w - 1 && mask[i + 1] && !lab[i + 1]) { lab[i + 1] = nl; stack[sp++] = i + 1; }
+        if (y > 0 && mask[i - w] && !lab[i - w]) { lab[i - w] = nl; stack[sp++] = i - w; }
+        if (y < h - 1 && mask[i + w] && !lab[i + w]) { lab[i + w] = nl; stack[sp++] = i + w; }
+      }
+      const bw = maxx - minx + 1, bh = maxy - miny + 1, fill = area / (bw * bh), asp = bw / bh;
+      if (area < w * h * 0.012 || area > w * h * 0.8 || fill < 0.4 || asp < 1.8 || asp > 8) continue;
+      const mx = sx / area, my = sy / area, cxx = sxx / area - mx * mx, cyy = syy / area - my * my, cxy = sxy / area - mx * my;
+      let ang = 0.5 * Math.atan2(2 * cxy, cxx - cyy); if (Math.abs(ang) > 0.5) ang = 0; // ignore implausible tilt (> ~29 deg)
+      // robust edge lines of the blob: top/bottom per column, left/right per row, then their intersections
+      const colT = new Int16Array(w).fill(-1), colB = new Int16Array(w).fill(-1), rowL = new Int16Array(h).fill(-1), rowR = new Int16Array(h).fill(-1);
+      for (let k = 0; k < area; k++) { const i = order[k], x = i % w, y = (i - x) / w; if (colT[x] < 0 || y < colT[x]) colT[x] = y; if (y > colB[x]) colB[x] = y; if (rowL[y] < 0 || x < rowL[y]) rowL[y] = x; if (x > rowR[y]) rowR[y] = x; }
+      const fit = (pts) => { // y = a + b*x, least squares with one outlier-rejection pass
+        let use = pts; for (let pass = 0; pass < 2; pass++) {
+          const n = use.length; if (n < 5) return null; let sx = 0, sy = 0, sxx = 0, sxy = 0;
+          for (const [x, y] of use) { sx += x; sy += y; sxx += x * x; sxy += x * y; }
+          const den = n * sxx - sx * sx; if (!den) return null; const b = (n * sxy - sx * sy) / den, a = (sy - b * sx) / n;
+          const res = pts.map(([x, y]) => Math.abs(y - (a + b * x))), sd = Math.sqrt(res.reduce((t, r) => t + r * r, 0) / res.length) || 1;
+          if (pass === 1) return { a, b };
+          use = pts.filter((p, i) => res[i] <= 2 * sd);
+        }
+      };
+      const cols = [], rows = [];
+      for (let x = minx + Math.round(bw * 0.1); x <= maxx - Math.round(bw * 0.1); x++) if (colT[x] >= 0) cols.push(x);
+      for (let y = miny + Math.round(bh * 0.15); y <= maxy - Math.round(bh * 0.15); y++) if (rowL[y] >= 0) rows.push(y);
+      const top = fit(cols.map(x => [x, colT[x]])), bot = fit(cols.map(x => [x, colB[x]])), lef = fit(rows.map(y => [y, rowL[y]])), rig = fit(rows.map(y => [y, rowR[y]]));
+      let quad = [tl, tr, br, bl].map(p => [p[0] / sc, p[1] / sc]);
+      if (top && bot && lef && rig) { // x = lef.a + lef.b*y ; y = top.a + top.b*x  -> intersection
+        const isect = (L, T) => { const y = (T.a + T.b * L.a) / (1 - T.b * L.b), x = L.a + L.b * y; return [x, y]; };
+        const q = [isect(lef, top), isect(rig, top), isect(rig, bot), isect(lef, bot)];
+        if (q.every(p => p[0] > -bw * 0.2 && p[0] < w + bw * 0.2 && p[1] > -bh && p[1] < h + bh)) quad = q.map(p => [p[0] / sc, p[1] / sc]);
+      }
+      const key = `${Math.round(minx / 8)}_${Math.round(miny / 8)}_${Math.round(bw / 8)}`;
+      if (seenKey.has(key)) continue; seenKey.add(key);
+      out.push({ quad, score: area * fill, x: minx / sc, y: miny / sc, w: bw / sc, h: bh / sc, ang });
+    }
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, 4);
+}
+// perspective correction: map the plate quadrilateral (tl,tr,br,bl) to an upright rectangle
+function warpQuad(bmp, quad, outW) {
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const [tl, tr, br, bl] = quad;
+  const wq = (d(tl, tr) + d(bl, br)) / 2, hq = (d(tl, bl) + d(tr, br)) / 2;
+  const aspect = Math.min(6, Math.max(3, wq / hq)), outH = Math.round(outW / aspect);
+  // slightly enlarge the quad around its centre so that characters at the border are kept
+  const cx = quad.reduce((s, p) => s + p[0], 0) / 4, cy = quad.reduce((s, p) => s + p[1], 0) / 4;
+  const q = quad.map(p => [cx + (p[0] - cx) * 1.03, cy + (p[1] - cy) * 1.06]);
+  // homography dst(rect) -> src(quad), solved as 8x8 linear system
+  const dst = [[0, 0], [outW, 0], [outW, outH], [0, outH]], A = [], B = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = dst[i], [u, v] = q[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); B.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); B.push(v);
+  }
+  for (let i = 0; i < 8; i++) { // Gaussian elimination
+    let p = i; for (let r = i + 1; r < 8; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r;
+    [A[i], A[p]] = [A[p], A[i]]; [B[i], B[p]] = [B[p], B[i]];
+    if (Math.abs(A[i][i]) < 1e-9) return null;
+    for (let r = i + 1; r < 8; r++) { const f = A[r][i] / A[i][i]; for (let c = i; c < 8; c++) A[r][c] -= f * A[i][c]; B[r] -= f * B[i]; }
+  }
+  const hh = new Array(8); for (let i = 7; i >= 0; i--) { let s = B[i]; for (let c = i + 1; c < 8; c++) s -= A[i][c] * hh[c]; hh[i] = s / A[i][i]; }
+  const k = Math.min(1, 2600 / Math.max(bmp.width, bmp.height)), sw = Math.round(bmp.width * k), sh = Math.round(bmp.height * k);
+  const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
+  const sg = sc.getContext('2d', { willReadFrequently: true }); sg.drawImage(bmp, 0, 0, sw, sh);
+  const sd = sg.getImageData(0, 0, sw, sh).data;
+  const oc = document.createElement('canvas'); oc.width = outW; oc.height = outH;
+  const og = oc.getContext('2d'), od = og.createImageData(outW, outH);
+  for (let y = 0; y < outH; y++) for (let x = 0; x < outW; x++) {
+    const den = hh[6] * x + hh[7] * y + 1, u = ((hh[0] * x + hh[1] * y + hh[2]) / den) * k, v = ((hh[3] * x + hh[4] * y + hh[5]) / den) * k;
+    const x0 = Math.floor(u), y0 = Math.floor(v), o = (y * outW + x) * 4;
+    if (x0 < 0 || y0 < 0 || x0 >= sw - 1 || y0 >= sh - 1) { od.data[o] = od.data[o + 1] = od.data[o + 2] = 255; od.data[o + 3] = 255; continue; }
+    const fx = u - x0, fy = v - y0, i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4;
+    for (let c = 0; c < 3; c++) od.data[o + c] = sd[i00 + c] * (1 - fx) * (1 - fy) + sd[i10 + c] * fx * (1 - fy) + sd[i01 + c] * (1 - fx) * fy + sd[i11 + c] * fx * fy;
+    od.data[o + 3] = 255;
+  }
+  og.putImageData(od, 0, 0);
+  return oc;
+}
+// crop (optionally rotated to level the text) from the bitmap
+function cropRect(bmp, r, levelled) {
+  const mx = r.w * 0.04, my = r.h * 0.12, cw = r.w + 2 * mx, ch = r.h + 2 * my, cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  const c = document.createElement('canvas');
+  if (!levelled || !r.ang) { c.width = Math.round(cw); c.height = Math.round(ch); c.getContext('2d').drawImage(bmp, r.x - mx, r.y - my, cw, ch, 0, 0, c.width, c.height); return c; }
+  c.width = Math.round(cw * 1.08); c.height = Math.round(ch * 1.25);
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.translate(c.width / 2, c.height / 2); g.rotate(-r.ang); g.drawImage(bmp, -cx, -cy);
+  return c;
+}
+
 async function locateAndRead(field, blob) {
   const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
   try {
     const [aMin, aMax] = field === 'vin' ? [5, 16] : [2.2, 6.5];
-    const regs = findTextRegions(bmp, aMin, aMax);
     let i = 0; const found = new Map(), votes = new Map();
+    if (field === 'plate') { // 1) bright plate-shaped blobs (levelled, binarised), 2) generic text-line regions below
+      const rects = findPlateRects(bmp); let k = 0;
+      for (const r of rects) {
+        toast(`Looking for ${LABEL[field]}… plate ${++k}/${rects.length}`, 60000);
+        for (const lv of ['warp', true, false]) {
+          const cv = lv === 'warp' ? warpQuad(bmp, r.quad, 1400) : cropRect(bmp, r, lv);
+          if (!cv) continue;
+          for (const o of [{ bin: true }, { bin: false }]) {
+            const text = await ocrSource(cv, cv.width, cv.height, field, { line: true, ...o });
+            console.debug('region plate', k, lv, o.bin, JSON.stringify(text));
+            let cs = candidates(field, text, true, true); const costs = candidates.costs;
+            cs = cs.filter(v => !cs.some(x => x !== v && x.includes(v)));
+            cs.forEach(v => { const c = (costs.get(v) ?? 0) - 0.3; votes.set(v, (votes.get(v) || 0) + 1); if (!(found.get(v) <= c)) found.set(v, c); });
+          }
+        }
+      }
+    }
+    const regs = findTextRegions(bmp, aMin, aMax);
     for (const r of regs) {
       toast(`Looking for ${LABEL[field]}… ${++i}/${regs.length}`, 60000);
       const c = document.createElement('canvas'); c.width = Math.round(r.w); c.height = Math.round(r.h);
@@ -930,3 +1074,4 @@ async function main() {
   if (CFG.offline.autoUploadOnStart) processQueue();
 }
 main();
+window.CarFilesDebug = { findPlateRects, warpQuad, cropRect }; // test hook

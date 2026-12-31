@@ -1144,13 +1144,13 @@ function showTab(t) {
   $$('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   if (t === 'queue') renderQueue();
 }
-function langOptions(full) {
+function langOptions() {
   const sel = $('#langSel'); if (!sel) return;
-  sel.innerHTML = I18N.LANGS.map(l => `<option value="${l.code}">${full ? l.name : l.short}</option>`).join('');
-  sel.value = I18N.lang;
+  if (!sel.options.length) sel.innerHTML = I18N.LANGS.map(l => `<option value="${l.code}">${l.name}</option>`).join('');
+  sel.value = I18N.lang;   // options are built once, so the native picker is never disturbed
 }
 function relang() {
-  I18N.apply(); langOptions(false);
+  I18N.apply(); langOptions();
   renderAuth(); netState(); vinHint();
   if (CFG) {
     document.title = CFG.ui.appTitle;
@@ -1168,11 +1168,8 @@ function netState() {
 }
 
 function wire() {
-  langOptions(false);
-  const ls = $('#langSel');
-  ls.onfocus = () => { langOptions(true); };
-  ls.onchange = e => { I18N.set(e.target.value); relang(); ls.blur(); };
-  ls.onblur = () => langOptions(false);
+  langOptions();
+  $('#langSel').onchange = e => { I18N.set(e.target.value); relang(); };
   $$('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
   $('#authBtn').onclick = () => (account ? signOut() : signIn()).catch(e => toast(e.message));
   $('#form').onsubmit = onSave;

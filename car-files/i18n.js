@@ -3,7 +3,7 @@
   const LANGS = [
     { code: 'sk', short: 'SK', name: 'SK – Slovenčina', locale: 'sk-SK' },
     { code: 'cs', short: 'CZ', name: 'CZ – Čeština', locale: 'cs-CZ' },
-    { code: 'en', short: 'EN', name: 'EN – American English', locale: 'en-US' }
+    { code: 'en', short: 'EN', name: 'EN – English (US)', locale: 'en-US' }
   ];
   /* order of values in each entry: [sk, cs, en] */
   const D = {

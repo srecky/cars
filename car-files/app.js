@@ -1146,7 +1146,7 @@ function showTab(t) {
 }
 function langOptions() {
   const sel = $('#langSel'); if (!sel) return;
-  if (!sel.options.length) sel.innerHTML = I18N.LANGS.map(l => `<option value="${l.code}">${l.name}</option>`).join('');
+  if (!sel.options.length) sel.innerHTML = I18N.LANGS.map(l => `<option value="${l.code}">${l.short}</option>`).join('');
   sel.value = I18N.lang;   // options are built once, so the native picker is never disturbed
 }
 function relang() {

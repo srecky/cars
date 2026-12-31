@@ -449,19 +449,19 @@ async function getOcr() {
 /* --------------------------------------------------- recognition helpers */
 function rx(field, flags = 'g') { return new RegExp('(?:' + ({ vin: CFG.fields.vinRegex, plate: CFG.fields.plateRegex, serviceOrder: CFG.fields.serviceOrderRegex })[field] + ')', flags); }
 
-function candidates(field, text) {
+function candidates(field, text, ocr = true) {
   const up = (text || '').toUpperCase();
   const out = new Set();
   const add = v => { v = v.trim(); if (v) out.add(v); };
   if (field === 'vin') {
-    const fix = s => s.replace(/O/g, '0').replace(/Q/g, '0').replace(/I/g, '1');
+    const fix = s => ocr ? s.replace(/O/g, '0').replace(/Q/g, '0').replace(/I/g, '1') : s; // OCR confuses O/Q/I with 0/1
     const re = rx('vin');
     const scan = s => { for (const m of fix(s).matchAll(re)) add(m[0]); };
     const toks = up.split(/[^A-Z0-9]+/).filter(Boolean);
     toks.forEach(t => { if (t.length >= 17) { for (let i = 0; i + 17 <= t.length; i++) scan(t.slice(i, i + 17)); } });
   } else {
     const re = rx(field);
-    const vins = candidates('vin', text);
+    const vins = candidates('vin', text, ocr);
     for (const line of up.split(/\r?\n/)) for (const m of line.matchAll(new RegExp('(?<![A-Z0-9])' + re.source + '(?![A-Z0-9])', 'g'))) {
       const v = m[0].replace(/\s+/g, ' ').trim();
       // plain words are not plates / order numbers: require a digit; skip parts of a VIN and dates
@@ -487,12 +487,18 @@ async function decodeBarcodeBlob(blob) {
   const r = await Z.readBarcodes(blob, { formats: CFG.scan.barcodeFormats, tryHarder: true, maxNumberOfSymbols: 3 });
   return r.map(x => x.text).filter(Boolean);
 }
-async function ocrBlob(blob) {
+async function ocrBlob(blob, field, opts = {}) {
   const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
   const k = Math.min(1, CFG.ocr.maxImageDimension / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-  const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.3)'; g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+  const g = c.getContext('2d'); g.filter = (opts.invert ? 'grayscale(1) invert(1) contrast(1.4)' : 'grayscale(1) contrast(1.4)'); g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
   const w = await getOcr();
+  // cropped band (live frame): single line, letters/digits only; whole picture: sparse text, no restriction
+  await w.setParameters({
+    tessedit_char_whitelist: (opts.line && (field === 'vin' || field === 'plate')) ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-' : '',
+    tessedit_pageseg_mode: opts.line ? '7' : '11',
+    preserve_interword_spaces: '1'
+  });
   const { data } = await w.recognize(c);
   return data.text || '';
 }
@@ -517,7 +523,7 @@ function setField(field, value, note) {
 async function resolveValue(field, texts, fromOcr) {
   // texts: array of strings (barcode payloads, or [ocrText])
   let cands = [];
-  texts.forEach(t => candidates(field, t).forEach(c => !cands.includes(c) && cands.push(c)));
+  texts.forEach(t => candidates(field, t, fromOcr).forEach(c => !cands.includes(c) && cands.push(c)));
   if (!cands.length && !fromOcr) { // barcode without matching pattern -> use raw payload
     cands = texts.map(t => t.trim()).filter(Boolean);
   }
@@ -533,7 +539,7 @@ async function resolveValue(field, texts, fromOcr) {
   if (v) setField(field, v, fromOcr ? 'Recognised by OCR - please check the value' : 'Code scanned');
 }
 
-async function handleImageForField(field, blob) {
+async function handleImageForField(field, blob, opts = {}) {
   try {
     toast('Reading picture…', 60000);
     let texts = [];
@@ -541,7 +547,8 @@ async function handleImageForField(field, blob) {
     if (texts.length) { hideToast(); await resolveValue(field, texts, false); return; }
     if (!CFG.ocr.enabled) { toast('No code found'); return; }
     toast('No code found - reading text (OCR)…', 60000);
-    const text = await ocrBlob(blob);
+    let text = await ocrBlob(blob, field, opts);
+    if (!candidates(field, text, true).length) { const t2 = await ocrBlob(blob, field, { ...opts, invert: true }); if (candidates(field, t2, true).length) text = t2; } // light text on dark background
     hideToast();
     await resolveValue(field, [text], true);
     if (field === 'serviceOrder' && !F.serviceOrderDate().value) {
@@ -551,10 +558,11 @@ async function handleImageForField(field, blob) {
   } catch (e) { toast('Recognition failed: ' + e.message, 6000); }
 }
 
+const NATIVE_FMT = { QRCode: 'qr_code', Code128: 'code_128', Code39: 'code_39', Code93: 'code_93', DataMatrix: 'data_matrix', EAN13: 'ean_13', EAN8: 'ean_8', ITF: 'itf', PDF417: 'pdf417', Aztec: 'aztec' };
 async function startScan(field) {
   const ov = $('#scanner'), video = $('#scanVideo'), msg = $('#scanMsg');
   ov.classList.remove('hidden'); msg.textContent = 'Point the camera at the barcode / QR code';
-  scanState = { field, stop: false, stream: null, imgMode: null };
+  scanState = { field, stop: false, stream: null, video };
   const close = () => {
     scanState.stop = true; scanState.stream?.getTracks().forEach(t => t.stop()); video.srcObject = null; ov.classList.add('hidden');
   };
@@ -562,18 +570,31 @@ async function startScan(field) {
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera API not available (HTTPS required)');
     const Z = await zx();
-    scanState.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    // native detector (Android Chrome etc.) is fast and good with 1D codes; zxing is the fallback / iOS
+    let native = null;
+    if ('BarcodeDetector' in window) {
+      try { const sup = await BarcodeDetector.getSupportedFormats(); const f = CFG.scan.barcodeFormats.map(x => NATIVE_FMT[x]).filter(x => x && sup.includes(x)); if (f.length) native = new BarcodeDetector({ formats: f }); } catch { /* ignore */ }
+    }
+    scanState.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     video.srcObject = scanState.stream; await video.play();
+    try { await scanState.stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { /* not supported */ }
     const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    let frames = 0;
+    const found = async texts => { const f = scanState.field; close(); navigator.vibrate?.(60); await resolveValue(f, texts, false); };
     const tick = async () => {
       if (scanState?.stop) return;
       if (video.videoWidth) {
-        const k = Math.min(1, 960 / video.videoWidth); c.width = video.videoWidth * k; c.height = video.videoHeight * k;
-        g.drawImage(video, 0, 0, c.width, c.height);
+        frames++;
+        msg.textContent = `Scanning… (${video.videoWidth}×${video.videoHeight}, ${frames}) - hold steady, fill the frame with the code. No code? use 🔤 Read text.`;
         try {
-          const r = await Z.readBarcodes(g.getImageData(0, 0, c.width, c.height), { formats: CFG.scan.barcodeFormats, tryHarder: true, maxNumberOfSymbols: 3 });
-          const texts = r.map(x => x.text).filter(Boolean);
-          if (texts.length && !scanState.stop) { const f = scanState.field; close(); navigator.vibrate?.(60); await resolveValue(f, texts, false); return; }
+          let texts = [];
+          if (native) texts = (await native.detect(video)).map(x => x.rawValue).filter(Boolean);
+          if (!texts.length) {
+            const k = Math.min(1, 1600 / video.videoWidth); c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k);
+            g.drawImage(video, 0, 0, c.width, c.height);
+            texts = (await Z.readBarcodes(g.getImageData(0, 0, c.width, c.height), { formats: CFG.scan.barcodeFormats, tryHarder: true, maxNumberOfSymbols: 3 })).map(x => x.text).filter(Boolean);
+          }
+          if (texts.length && !scanState.stop) { await found(texts); return; }
         } catch (e) { console.warn(e); }
       }
       setTimeout(tick, CFG.scan.scanIntervalMs || 250);
@@ -582,6 +603,20 @@ async function startScan(field) {
   } catch (e) {
     msg.textContent = 'Live scan unavailable: ' + (e.message || e) + '. Use a picture (OCR) or type the value.';
   }
+}
+// OCR of the part of the live picture inside the white frame (e.g. licence plate)
+async function snapText() {
+  if (!scanState?.video?.videoWidth) return toast('Camera not ready');
+  const v = scanState.video, vr = v.getBoundingClientRect(), fr = $('.scanframe').getBoundingClientRect();
+  const iw = v.videoWidth, ih = v.videoHeight, sc = Math.max(vr.width / iw, vr.height / ih);
+  const ox = (iw * sc - vr.width) / 2, oy = (ih * sc - vr.height) / 2;
+  const sx = Math.max(0, (fr.left - vr.left + ox) / sc), sy = Math.max(0, (fr.top - vr.top + oy) / sc);
+  const sw = Math.min(iw - sx, fr.width / sc), sh = Math.min(ih - sy, fr.height / sc);
+  const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
+  c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  const f = scanState.field; scanState.close(); scanState = null;
+  await handleImageForField(f, blob, { line: true });
 }
 function pickImageForScan(input) {
   if (!scanState) return;
@@ -683,6 +718,7 @@ function wire() {
   $('#serviceOrder').oninput = e => { e.target.value = e.target.value.toUpperCase(); };
   $$('.scanbtn').forEach(b => b.onclick = () => startScan(b.dataset.field));
   $('#scanCancel').onclick = () => { scanState?.close(); scanState = null; };
+  $('#scanSnap').onclick = snapText;
   $('#scanOcrCam').onclick = () => pickImageForScan($('#inOcrCamera'));
   $('#scanOcrGal').onclick = () => pickImageForScan($('#inOcrGallery'));
   $('#inOcrCamera').onchange = onScanImage; $('#inOcrGallery').onchange = onScanImage;

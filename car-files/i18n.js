@@ -97,7 +97,7 @@
     demoClear: ['Vymazať demo úložisko', 'Smazat demo úložiště', 'Delete demo storage'],
     sTo: ['do (voliteľné, rozsah)', 'do (volitelné, rozsah)', 'to (optional, range)'],
     fileType: ['Typ súboru', 'Typ souboru', 'File type'],
-    searchHint: ['VIN a ŠPZ sa hľadajú kdekoľvek v hodnote (napr. posledné číslice); číslo zákazky od začiatku. Vyplňte ľubovoľnú kombináciu.', 'VIN a SPZ se hledají kdekoli v hodnotě (např. poslední číslice); číslo zakázky od začátku. Vyplňte libovolnou kombinaci.', 'VIN and plate match anywhere in the value (e.g. last digits); order number matches the beginning. Fill any combination.'],
+    searchHint: ['VIN, ŠPZ a číslo zákazky sa hľadajú kdekoľvek v hodnote (napr. posledné číslice). Vyplňte ľubovoľnú kombináciu.', 'VIN, SPZ a číslo zakázky se hledají kdekoli v hodnotě (např. poslední číslice). Vyplňte libovolnou kombinaci.', 'VIN, plate and order number match anywhere in the value (e.g. last digits). Fill any combination.'],
     search: ['Hľadať', 'Hledat', 'Search'],
     navUpload: ['Nahrať', 'Nahrát', 'Upload'],
     navQueue: ['Fronta', 'Fronta', 'Queue'],

@@ -299,7 +299,7 @@ async function demoSearch() {
     const f = r.fields;
     if (vin && !(full && vin.length < 17 ? f.vin.includes(vin) : f.vin === vin)) return false;
     if (plate && !(full ? f.plate.includes(plate) : f.plate.startsWith(plate))) return false;
-    if (so && !f.serviceOrder.startsWith(so)) return false;
+    if (so && !(full ? f.serviceOrder.includes(so) : f.serviceOrder.startsWith(so))) return false;
     if (from && !to && f.date !== from) return false;
     if (from && to && (f.date < from || f.date > to)) return false;
     if (to && !from && f.date > to) return false;
@@ -1070,7 +1070,7 @@ async function onScanImage(e) {
 
 /* ------------------------------------------------------------------ search */
 const sq = s => s.replace(/'/g, "''");
-// Server-side filter (exact/prefix on indexed columns) + client-side "contains" for VIN / plate (full-text).
+// Server-side filter (exact/prefix on indexed columns) + client-side "contains" for VIN / plate / service order (full-text).
 function buildQuery() {
   const C = CFG.columns, parts = [], contains = [];
   const full = CFG.search.fulltext !== false;
@@ -1078,7 +1078,7 @@ function buildQuery() {
   if (vin) { if (vin.length === 17 || !full) parts.push(vin.length === 17 ? `fields/${C.vin} eq '${sq(vin)}'` : `startswith(fields/${C.vin},'${sq(vin)}')`); else contains.push([C.vin, vin]); }
   if (plate) { if (!full) parts.push(`startswith(fields/${C.plate},'${sq(plate)}')`); else contains.push([C.plate, plate]); }
   const ft = $('#sType').value; if (ft) parts.push(`fields/${C.fileType} eq '${sq(ft)}'`);
-  if (so) parts.push(`startswith(fields/${C.serviceOrder},'${sq(so)}')`);
+  if (so) { if (!full) parts.push(`startswith(fields/${C.serviceOrder},'${sq(so)}')`); else contains.push([C.serviceOrder, so]); }
   const from = $('#sFrom').value, to = $('#sTo').value;
   if (from && !to) parts.push(`fields/${C.serviceOrderDateKey} eq '${from}'`);
   else { if (from) parts.push(`fields/${C.serviceOrderDateKey} ge '${from}'`); if (to) parts.push(`fields/${C.serviceOrderDateKey} le '${to}'`); }

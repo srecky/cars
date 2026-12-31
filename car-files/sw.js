@@ -1,5 +1,5 @@
 /* Service worker: offline app shell + cached OCR/barcode engines. Graph/login requests are never touched. */
-const VERSION = 'v6';
+const VERSION = 'v7';
 const SHELL_CACHE = 'cf-shell-' + VERSION;
 const VENDOR_CACHE = 'cf-vendor-' + VERSION;
 const SHELL = ['./', 'index.html', 'app.js', 'i18n.js', 'styles.css', 'manifest.webmanifest', 'redirect.html', 'config.jsonc',

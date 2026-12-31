@@ -49,7 +49,7 @@ barcode formats, offline retry, search limits, default language/title/colour. Ch
 * **Offline**: *Save* stores files in the device (IndexedDB queue). They upload automatically when online and signed in
   (on app start, when connectivity returns, when the app is brought to front, or *Upload now*). Search/browse need a connection.
   iOS/Android do not allow uploads while the app is closed – open the app to finish the upload.
-* **Search**: VIN, plate, order number (VIN and plate: anywhere in the value; order number: prefix), date or date range. Results are grouped per
+* **Search**: VIN, plate, order number (VIN, plate and order number: anywhere in the value), date or date range. Results are grouped per
   service order; tapping a chip (SO / VIN / plate / date) shows everything belonging to it. Files open in SharePoint.
 
 ## 4. Known limitations

@@ -463,24 +463,40 @@ function candidates(field, text, ocr = true, strict = false) {
   } else {
     const re = rx(field);
     const vins = candidates('vin', text, ocr);
-    const T = field === 'plate' && ocr ? CFG.fields.plateTemplate : '';
-    if (T) { // positional correction: L = letter, D = digit (OCR mixes 0/O, 1/I, 5/S, 8/B, 2/Z ...)
+    // Plate templates: L = letter, D = digit, A = any letter/digit. Standard plate first; personalised plates
+    // (e.g. "BU GATTI") only in a located text line (strict), with a small penalty so standard plates win.
+    const tpls = [];
+    if (field === 'plate' && ocr) {
+      if (CFG.fields.plateTemplate) tpls.push([CFG.fields.plateTemplate, 0, true]);
+      if (strict) (CFG.fields.plateCustomTemplates || []).forEach(t => tpls.push([t, 3, false]));
+    }
+    if (tpls.length) { // positional correction: OCR mixes 0/O, 1/I, 5/S, 8/B, 2/Z ...
       const toL = { 0: 'O', 1: 'I', 5: 'S', 8: 'B', 2: 'Z', 6: 'G' }, toD = { O: 0, Q: 0, D: 0, I: 1, L: 1, S: 5, B: 8, Z: 2, G: 6 };
-      const hits = [], groups = T.match(/L+|D+/g), maxGap = CFG.fields.plateMaxGap ?? 3, districts = CFG.fields.plateDistricts || [];
-      const fixCh = (ch, kind) => { const isD = /[0-9]/.test(ch); if (kind === 'D') return isD ? [ch, 0] : (ch in toD ? [String(toD[ch]), 1] : null); return !isD ? [ch, 0] : (ch in toL ? [toL[ch], 1] : null); };
-      // groups (e.g. LL DDD LL) may be separated by up to maxGap junk characters (state emblem, stickers, dividers); junk before/after is ignored
-      const walk = (t, i, gi, acc, cost, fx, st) => {
-        const kind = groups[gi][0], n = groups[gi].length; let w = '', c = cost, f = fx;
-        if (i + n > t.length) return;
-        for (let j = 0; j < n; j++) { const r = fixCh(t[i + j], kind); if (!r) return; w += r[0]; c += r[1]; f += r[1]; }
-        if (f > (CFG.fields.plateMaxFixes ?? 2)) return; // too many OCR corrections = probably not a plate
-        if (gi === 0 && districts.length && !districts.includes(w)) return; // first group must be a known district code
-        if (gi === groups.length - 1) { // in a located text line only a little junk (EU strip "SK", stray marks) may surround the plate
-          if (!strict || (st <= 3 && t.length - (i + n) <= 3)) hits.push([c, acc + w]); return;
-        }
-        for (let gap = 0; gap <= maxGap; gap++) walk(t, i + n + gap, gi + 1, acc + w, c + gap * 1.5, f, st);
+      const hits = [], maxGap = CFG.fields.plateMaxGap ?? 3, districts = CFG.fields.plateDistricts || [];
+      const fixCh = (ch, kind) => {
+        if (kind === 'A') return [ch, 0];
+        const isD = /[0-9]/.test(ch);
+        if (kind === 'D') return isD ? [ch, 0] : (ch in toD ? [String(toD[ch]), 1] : null);
+        return !isD ? [ch, 0] : (ch in toL ? [toL[ch], 1] : null);
       };
-      for (const line of up.split(/\r?\n/)) { const t = line.replace(/[^A-Z0-9]/g, ''); for (let i = 0; i < t.length; i++) walk(t, i, 0, '', 0, 0, i); }
+      for (const [T, extra, isStd] of tpls) {
+        const groups = T.match(/L+|D+|A+/g);
+        // groups may be separated by up to maxGap junk characters (state emblem, stickers); junk before/after is ignored
+        const walk = (t, i, gi, acc, cost, fx, st) => {
+          const kind = groups[gi][0], n = groups[gi].length; let w = '', c = cost, f = fx;
+          if (i + n > t.length) return;
+          for (let j = 0; j < n; j++) { const r = fixCh(t[i + j], kind); if (!r) return; w += r[0]; c += r[1]; f += r[1]; }
+          if (f > (CFG.fields.plateMaxFixes ?? 2)) return; // too many OCR corrections = probably not a plate
+          if (isStd && gi === 0 && districts.length && !districts.includes(w)) return; // known district codes only
+          if (gi === groups.length - 1) { // in a located text line only a little junk (EU strip "SK", stray marks) may surround the plate
+            const after = t.length - (i + n);
+            if (!strict || (st <= 3 && after <= 3)) hits.push([c + extra - (isStd ? 0 : 0.08 * (acc + w).length) + (strict ? 0.3 * after + 0.2 * Math.max(0, st - 2) : 0), acc + w]); // personalised: longer reading preferred
+            return;
+          }
+          for (let gap = 0; gap <= maxGap; gap++) walk(t, i + n + gap, gi + 1, acc + w, c + gap * 1.5, f, st);
+        };
+        for (const line of up.split(/\r?\n/)) { const t = line.replace(/[^A-Z0-9]/g, ''); for (let i = 0; i < t.length; i++) walk(t, i, 0, '', 0, 0, i); }
+      }
       hits.sort((a, b) => a[0] - b[0]).forEach(h => { add(h[1]); if (!candidates.costs.has(h[1]) || candidates.costs.get(h[1]) > h[0]) candidates.costs.set(h[1], h[0]); });
       if (out.size || strict) return [...out].slice(0, 12);
     }
@@ -526,6 +542,7 @@ async function ocrSource(src, sw, sh, field, opts = {}) {
     preserve_interword_spaces: '1'
   });
   const { data } = await w.recognize(c);
+  ocrSource.lastConf = data.confidence ?? 50; // 0..100
   return data.text || '';
 }
 
@@ -589,7 +606,7 @@ async function locateAndRead(field, blob) {
   try {
     const [aMin, aMax] = field === 'vin' ? [5, 16] : [2.2, 6.5];
     const regs = findTextRegions(bmp, aMin, aMax);
-    let i = 0; const found = new Map();
+    let i = 0; const found = new Map(), votes = new Map();
     for (const r of regs) {
       toast(`Looking for ${LABEL[field]}… ${++i}/${regs.length}`, 60000);
       const c = document.createElement('canvas'); c.width = Math.round(r.w); c.height = Math.round(r.h);
@@ -597,8 +614,10 @@ async function locateAndRead(field, blob) {
       for (const invert of i <= 3 ? [false, true] : [false]) {
         const text = await ocrSource(c, c.width, c.height, field, { line: true, invert });
         console.debug('region', i, Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h), invert, JSON.stringify(text));
-        const cs = candidates(field, text, true, true);
-        if (cs.length) { cs.forEach(v => { const c = candidates.costs.get(v) ?? 0; if (!(found.get(v) <= c)) found.set(v, c); }); break; }
+        let cs = candidates(field, text, true, true);
+        const costs = candidates.costs;
+        cs = cs.filter(v => !cs.some(o => o !== v && o.includes(v))); // fragments of a longer reading are not separate candidates
+        if (cs.length) { cs.forEach(v => { const c = costs.get(v) ?? 0; votes.set(v, (votes.get(v) || 0) + 1); if (!(found.get(v) <= c)) found.set(v, c); }); break; }
       }
     }
     if (![...found.values()].some(c => c === 0)) { // nothing certain from the located lines: also read the whole picture
@@ -610,10 +629,16 @@ async function locateAndRead(field, blob) {
     }
     if (found.size) {
       hideToast();
-      const ranked = [...found.entries()].sort((a, b) => a[1] - b[1]);
+      // lower cost first; a value read in several regions is more trustworthy
+      const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+      // support = same reading in several regions + near-identical readings (1 character apart) from other regions
+      const support = v => (votes.get(v) || 1) - 1 + [...found.keys()].filter(u => u !== v && lev(u, v) <= 1).length;
+      const truncated = v => [...found.keys()].some(u => u !== v && u.includes(v)); // part of a longer reading
+      const rk = ([v, c]) => c - 0.3 * Math.min(support(v), 3) + (truncated(v) ? 0.6 : 0);
+      const ranked = [...found.entries()].sort((a, b) => rk(a) - rk(b));
       const best = ranked[0];
       let v = best[0];
-      if (ranked.length > 1 && !(best[1] === 0 && ranked[1][1] > 0)) v = await chooser(`Choose ${LABEL[field]}`, ranked.slice(0, 6).map(r => r[0]));
+      if (ranked.length > 1 && !(best[1] === 0 && ranked[1][1] > 0 && (votes.get(best[0]) || 0) >= 1 && rk(ranked[1]) - rk(best) >= 0.5)) v = await chooser(`Choose ${LABEL[field]}`, ranked.slice(0, 8).map(r => r[0]));
       if (v) setField(field, v, 'Recognised by OCR - please check the value');
       return true;
     }

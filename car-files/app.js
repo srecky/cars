@@ -1,6 +1,9 @@
 /* Car Files - PWA: capture, scan/OCR, offline queue, SharePoint (Microsoft Graph) upload and search */
 'use strict';
 
+// show unexpected script errors on screen (helps to diagnose problems on a phone)
+window.addEventListener('error', e => { const b = document.getElementById('banner'); if (b) { b.textContent = 'Error: ' + (e.message || e.error); b.classList.remove('hidden'); } });
+window.addEventListener('unhandledrejection', e => console.warn('unhandled', e.reason));
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const sleep = ms => new Promise(r => setTimeout(r, ms));

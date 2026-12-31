@@ -6,6 +6,12 @@ VIN, plate, service order number or service-order date.
 
 No build step: static files + vendored libraries (MSAL.js, zxing-wasm, Tesseract.js – all in `vendor/`, so scanning/OCR work offline).
 
+## 0. Try it without Entra / SharePoint (demo mode)
+`config.jsonc` ships with `"demo": { "enabled": true }`. The app then works fully in the browser: capture, scan/OCR, offline queue,
+types, search - the "SharePoint" is simulated and files stay in that browser only (queue tab → *Delete demo storage*).
+Run locally: `python3 -m http.server 8099` in this folder → http://localhost:8099 (camera works on localhost).
+For a phone you need an HTTPS address (e.g. GitHub Pages). **Set `demo.enabled` to `false` for real use.**
+
 ## 1. What you must do once
 
 ### a) Entra ID app registration

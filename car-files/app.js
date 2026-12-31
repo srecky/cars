@@ -28,6 +28,7 @@ async function loadConfig() {
   if (!res.ok) throw new Error('config.jsonc: HTTP ' + res.status);
   return JSON.parse(stripJsonComments(await res.text()));
 }
+const DEMO = () => !!CFG?.demo?.enabled;
 const configured = () => CFG && CFG.azure.clientId && !/^0+(-0+)*$/.test(CFG.azure.clientId);
 
 /* ----------------------------------------------------------------- helpers */
@@ -71,27 +72,31 @@ const DB = {
   db: null,
   open() {
     return this.db ? Promise.resolve(this.db) : new Promise((res, rej) => {
-      const r = indexedDB.open('carfiles', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('queue', { keyPath: 'id', autoIncrement: true });
+      const r = indexedDB.open('carfiles', 2);
+      r.onupgradeneeded = () => { for (const n of ['queue', 'demo']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id', autoIncrement: true }); };
       r.onsuccess = () => { this.db = r.result; res(this.db); };
       r.onerror = () => rej(r.error);
     });
   },
-  async tx(mode, fn) {
+  async tx(mode, fn, store = 'queue') {
     const db = await this.open();
     return new Promise((res, rej) => {
-      const t = db.transaction('queue', mode); const st = t.objectStore('queue');
+      const t = db.transaction(store, mode); const st = t.objectStore(store);
       const rq = fn(st); t.oncomplete = () => res(rq?.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
   },
   add(item) { return this.tx('readwrite', s => s.add(item)); },
   put(item) { return this.tx('readwrite', s => s.put(item)); },
   del(id) { return this.tx('readwrite', s => s.delete(id)); },
-  all() { return this.tx('readonly', s => s.getAll()); }
+  all() { return this.tx('readonly', s => s.getAll()); },
+  demoAdd(item) { return this.tx('readwrite', s => s.add(item), 'demo'); },
+  demoAll() { return this.tx('readonly', s => s.getAll(), 'demo'); },
+  demoClear() { return this.tx('readwrite', s => s.clear(), 'demo'); }
 };
 
 /* -------------------------------------------------------------------- auth */
 async function initAuth() {
+  if (DEMO()) { account = { username: 'demo' }; banner('DEMO MODE - nothing is sent to SharePoint; files stay in this browser only (config.jsonc: demo.enabled).'); $('#authBtn').classList.add('hidden'); $('#demoClear').classList.remove('hidden'); return; }
   if (!configured()) { banner('Not configured: set azure.clientId / tenantId and the SharePoint site in config.jsonc.'); return; }
   if (!window.msal) return;
   msalApp = new msal.PublicClientApplication({
@@ -224,24 +229,24 @@ async function processQueue() {
   if (uploading) return;
   if (!navigator.onLine) return;
   if (!account) { const n = (await DB.all()).length; if (n) banner('Sign in to upload ' + n + ' queued file(s).'); return; }
-  uploading = true; banner('');
+  uploading = true; if (!DEMO()) banner('');
   let stop = false, done = 0;
   try {
-    await refreshFileTypes();
+    if (!DEMO()) await refreshFileTypes();
     const items = (await DB.all()).sort((a, b) => a.id - b.id);
     for (const it of items) {
       if (stop) break;
       if (it.status === 'error' && !it.retry) continue;
       it.status = 'uploading'; it.error = ''; it.retry = false; await DB.put(it); await renderQueue();
       try {
-        const driveId = await getDriveId();
+        const driveId = DEMO() ? 'demo' : await getDriveId();
         if (!it.fileType || (typesFromSP && !FT().values.includes(it.fileType))) { it.fileType = FALLBACK(); await DB.put(it); } // type no longer exists in SharePoint
         const uploadDate = CFG.storage.uploadDateSource === 'capture' ? it.captureDate : ymd();
         if (!it.driveItemId) {
-          const di = await putFile(driveId, targetPath(it, uploadDate), it);
+          const di = DEMO() ? await demoPut(it, uploadDate) : await putFile(driveId, targetPath(it, uploadDate), it);
           it.driveItemId = di.id; it.remoteName = di.name; await DB.put(it);
         }
-        await setFields(driveId, it.driveItemId, it, uploadDate);
+        if (!DEMO()) await setFields(driveId, it.driveItemId, it, uploadDate);
         await DB.del(it.id); done++;
       } catch (e) {
         if (e.isAuth) { it.status = 'pending'; await DB.put(it); account = null; renderAuth(); banner('Session expired - sign in again to continue uploading. Your files are safe in the queue.'); stop = true; }
@@ -251,7 +256,7 @@ async function processQueue() {
       await renderQueue();
     }
   } finally { uploading = false; }
-  if (done) toast(`${done} file(s) uploaded to SharePoint`);
+  if (done) toast(DEMO() ? `${done} file(s) stored in demo storage` : `${done} file(s) uploaded to SharePoint`);
   await renderQueue();
 }
 function scheduleRetry() {
@@ -273,6 +278,36 @@ async function renderQueue() {
   }).join('');
 }
 
+/* ------------------------------------------------------------ demo storage */
+async function demoPut(it, uploadDate) {
+  await sleep(300);
+  const path = targetPath(it, uploadDate), m = it.meta;
+  const id = await DB.demoAdd({
+    path, name: path.split('/').pop(), type: it.type, blob: it.blob, size: it.blob.size,
+    fields: { vin: m.vin, plate: m.plate, serviceOrder: m.serviceOrder, date: m.serviceOrderDate, uploadDate, fileType: it.fileType }
+  });
+  return { id: 'demo' + id, name: path.split('/').pop() };
+}
+async function demoSearch() {
+  const full = CFG.search.fulltext !== false;
+  const vin = normVin($('#sVin').value), plate = normPlate($('#sPlate').value), so = normSo($('#sSo').value);
+  const from = $('#sFrom').value, to = $('#sTo').value, ft = $('#sType').value;
+  return (await DB.demoAll()).filter(r => {
+    const f = r.fields;
+    if (vin && !(full && vin.length < 17 ? f.vin.includes(vin) : f.vin === vin)) return false;
+    if (plate && !(full ? f.plate.includes(plate) : f.plate.startsWith(plate))) return false;
+    if (so && !f.serviceOrder.startsWith(so)) return false;
+    if (from && !to && f.date !== from) return false;
+    if (from && to && (f.date < from || f.date > to)) return false;
+    if (to && !from && f.date > to) return false;
+    if (ft && f.fileType !== ft) return false;
+    return true;
+  }).map(r => ({
+    fields: { [CFG.columns.vin]: r.fields.vin, [CFG.columns.plate]: r.fields.plate, [CFG.columns.serviceOrder]: r.fields.serviceOrder, [CFG.columns.serviceOrderDateKey]: r.fields.date, [CFG.columns.fileType]: r.fields.fileType },
+    driveItem: { name: r.path, webUrl: URL.createObjectURL(r.blob), size: r.size, file: { mimeType: r.type } }
+  }));
+}
+
 /* ------------------------------------------- file types (from SharePoint) */
 const TYPES_KEY = 'cf_filetypes';
 function applyTypes(values) {
@@ -283,7 +318,7 @@ function applyTypes(values) {
   renderPending();
 }
 async function refreshFileTypes() {
-  if (!account || !navigator.onLine || !CFG.columns.fileType) return;
+  if (DEMO() || !account || !navigator.onLine || !CFG.columns.fileType) return;
   try {
     const driveId = await getDriveId();
     const r = await graph(`/drives/${driveId}/list/columns?$select=name,choice`);
@@ -584,6 +619,7 @@ async function doSearch(e) {
   if (!account) { st.textContent = 'Sign in first.'; return; }
   st.textContent = 'Searching…'; out.innerHTML = ''; $('#searchBtn').disabled = true;
   try {
+    if (DEMO()) { renderResults((await demoSearch()).slice(0, CFG.search.maxResults), false); return; }
     const driveId = await getDriveId(), C = CFG.columns, S = CFG.search;
     const sel = [C.vin, C.plate, C.serviceOrder, C.serviceOrderDateKey, C.uploadDate, C.fileType].filter(Boolean).join(',');
     let url = `/drives/${driveId}/list/items?$expand=fields($select=${sel}),driveItem($select=id,name,webUrl,size,file)` + (filter ? `&$filter=${encodeURIComponent(filter)}` : '') + `&$top=${S.pageSize}`;
@@ -675,6 +711,7 @@ function wire() {
     processQueue();
   };
 
+  $('#demoClear').onclick = async () => { if (confirm('Delete all files stored in demo mode?')) { await DB.demoClear(); toast('Demo storage cleared'); } };
   $('#searchForm').onsubmit = doSearch;
   $('#searchClear').onclick = () => { $('#searchForm').reset(); $('#results').innerHTML = ''; $('#searchStatus').textContent = ''; };
   $('#results').onclick = e => {

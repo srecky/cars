@@ -5,6 +5,10 @@
 //  After changing it, users get the new values on next online start of the app.
 // ============================================================================
 {
+  // ---- DEMO MODE: try the app without Entra / SharePoint. Files and search stay in this browser only.
+  // Set to false for real use (then azure.* and sharepoint.* below must be filled in).
+  "demo": { "enabled": true },
+
   // ---- Microsoft Entra ID (Azure AD) app registration (type: Single-page application) ----
   "azure": {
     "clientId": "00000000-0000-0000-0000-000000000000",   // TODO: Application (client) ID

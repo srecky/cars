@@ -90,6 +90,10 @@
     "plateRegex": "[A-Z]{2}[ -]?[0-9]{3}[ -]?[A-Z]{2}",
     // OCR correction by position (L = letter, D = digit): fixes 0/O, 1/I, 5/S, 8/B, 2/Z. "" = off (e.g. foreign plates)
     "plateTemplate": "LLDDDLL",
+    // Optional: valid district codes (first two letters). When filled, OCR results with other codes are dropped
+    // (removes junk such as emblem letters). Empty = no check. e.g. ["BA","KE", ...]
+    "plateDistricts": [],
+    "plateMaxGap": 3,                      // max junk characters between the groups (emblem, stickers, EU strip)
     "serviceOrderRegex": "[A-Z0-9][A-Z0-9\\-/]{3,19}"
   },
 

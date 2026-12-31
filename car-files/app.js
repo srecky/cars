@@ -465,19 +465,18 @@ function candidates(field, text, ocr = true) {
     const T = field === 'plate' && ocr ? CFG.fields.plateTemplate : '';
     if (T) { // positional correction: L = letter, D = digit (OCR mixes 0/O, 1/I, 5/S, 8/B, 2/Z ...)
       const toL = { 0: 'O', 1: 'I', 5: 'S', 8: 'B', 2: 'Z', 6: 'G' }, toD = { O: 0, Q: 0, D: 0, I: 1, L: 1, S: 5, B: 8, Z: 2, G: 6 };
-      const hits = [];
-      for (const line of up.split(/\r?\n/)) {
-        const t = line.replace(/[^A-Z0-9]/g, '');
-        for (let i = 0; i + T.length <= t.length; i++) {
-          let w = '', fixes = 0, ok = true;
-          for (let j = 0; j < T.length && ok; j++) {
-            const ch = t[i + j], isD = /[0-9]/.test(ch);
-            if (T[j] === 'D') { if (isD) w += ch; else if (ch in toD) { w += toD[ch]; fixes++; } else ok = false; }
-            else { if (!isD) w += ch; else if (ch in toL) { w += toL[ch]; fixes++; } else ok = false; }
-          }
-          if (ok) hits.push([fixes, w]);
-        }
-      }
+      const hits = [], groups = T.match(/L+|D+/g), maxGap = CFG.fields.plateMaxGap ?? 3, districts = CFG.fields.plateDistricts || [];
+      const fixCh = (ch, kind) => { const isD = /[0-9]/.test(ch); if (kind === 'D') return isD ? [ch, 0] : (ch in toD ? [String(toD[ch]), 1] : null); return !isD ? [ch, 0] : (ch in toL ? [toL[ch], 1] : null); };
+      // groups (e.g. LL DDD LL) may be separated by up to maxGap junk characters (state emblem, stickers, dividers); junk before/after is ignored
+      const walk = (t, i, gi, acc, cost) => {
+        const kind = groups[gi][0], n = groups[gi].length; let w = '', c = cost;
+        if (i + n > t.length) return;
+        for (let j = 0; j < n; j++) { const r = fixCh(t[i + j], kind); if (!r) return; w += r[0]; c += r[1]; }
+        if (gi === 0 && districts.length && !districts.includes(w)) return; // first group must be a known district code
+        if (gi === groups.length - 1) { hits.push([c, acc + w]); return; }
+        for (let gap = 0; gap <= maxGap; gap++) walk(t, i + n + gap, gi + 1, acc + w, c + gap * 1.5);
+      };
+      for (const line of up.split(/\r?\n/)) { const t = line.replace(/[^A-Z0-9]/g, ''); for (let i = 0; i < t.length; i++) walk(t, i, 0, '', 0); }
       hits.sort((a, b) => a[0] - b[0]).forEach(h => add(h[1]));
       if (out.size) return [...out].slice(0, 12);
     }

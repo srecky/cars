@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="sk">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -12,13 +12,14 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Car Files">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="stylesheet" href="styles.css?v=7">
+<link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
 <header>
   <h1 id="appTitle">Car Files</h1>
   <span id="netBadge" class="badge">…</span>
-  <button id="authBtn" class="ghost">Sign in</button>
+  <select id="langSel" class="langsel" data-i18n-aria="language" aria-label="Language"></select>
+  <button id="authBtn" class="ghost" data-i18n="signIn">Prihlásiť</button>
 </header>
 <div id="banner" class="banner hidden"></div>
 
@@ -29,50 +30,50 @@
       <!-- combined VIN + plate scan button (hidden for now; startScan('auto') is still implemented in app.js)
       <button type="button" id="autoScanBtn" class="primary" style="width:100%">📷 Scan car - VIN + plate automatically</button>
       -->
-      <label>VIN
+      <label><span data-i18n="L_vin">VIN</span>
         <div class="row">
           <input id="vin" maxlength="17" autocapitalize="characters" spellcheck="false" inputmode="text">
-          <button type="button" class="scanbtn" data-field="vin" title="Scan barcode / QR / OCR">⌖ Scan</button>
+          <button type="button" class="scanbtn" data-field="vin" data-i18n-title="scanTitle" data-i18n="scan">⌖ Skenovať</button>
         </div>
         <small id="vinHint" class="hint"></small>
       </label>
-      <label>Car plate
+      <label><span data-i18n="L_plate">ŠPZ</span>
         <div class="row">
           <input id="plate" maxlength="15" autocapitalize="characters" spellcheck="false">
-          <button type="button" class="scanbtn" data-field="plate">⌖ Scan</button>
+          <button type="button" class="scanbtn" data-field="plate" data-i18n-title="scanTitle" data-i18n="scan">⌖ Skenovať</button>
         </div>
       </label>
-      <label>Service order number
+      <label><span data-i18n="L_serviceOrder">Číslo servisnej zákazky</span>
         <div class="row">
           <input id="serviceOrder" maxlength="40" autocapitalize="characters" spellcheck="false">
-          <button type="button" class="scanbtn" data-field="serviceOrder">⌖ Scan</button>
+          <button type="button" class="scanbtn" data-field="serviceOrder" data-i18n-title="scanTitle" data-i18n="scan">⌖ Skenovať</button>
         </div>
       </label>
       <div class="two">
-        <label>Service order date
+        <label><span data-i18n="L_serviceOrderDate">Dátum servisnej zákazky</span>
           <input id="serviceOrderDate" type="date">
         </label>
-        <label>Storage date
+        <label><span data-i18n="storageDate">Dátum uloženia</span>
           <input id="uploadDateView" type="text" readonly tabindex="-1">
         </label>
       </div>
 
-      <h2>Files</h2>
+      <h2 data-i18n="files">Súbory</h2>
       <div class="filebtns">
-        <button type="button" id="btnCamera">📷 Take photo</button>
-        <button type="button" id="btnGallery">🖼 Gallery</button>
-        <button type="button" id="btnFiles">📎 Files</button>
+        <button type="button" id="btnCamera" data-i18n="takePhoto">📷 Odfotiť</button>
+        <button type="button" id="btnGallery" data-i18n="gallery">🖼 Galéria</button>
+        <button type="button" id="btnFiles" data-i18n="filesBtn">📎 Súbory</button>
       </div>
-      <label id="batchTypeRow">Type for all files below
+      <label id="batchTypeRow"><span data-i18n="batchType">Typ pre všetky súbory nižšie</span>
         <select id="batchType"></select>
       </label>
       <ul id="pending" class="files"></ul>
-      <p id="pendingEmpty" class="muted">No files added yet.</p>
+      <p id="pendingEmpty" class="muted" data-i18n="noFilesYet">Zatiaľ nie sú pridané žiadne súbory.</p>
 
       <div id="formError" class="error hidden"></div>
       <div class="row">
-        <button type="submit" id="saveBtn" class="primary">Save &amp; upload</button>
-        <button type="button" id="clearBtn" class="ghost">Clear</button>
+        <button type="submit" id="saveBtn" class="primary" data-i18n="save">Uložiť a nahrať</button>
+        <button type="button" id="clearBtn" class="ghost" data-i18n="clear">Vymazať</button>
       </div>
     </form>
   </section>
@@ -80,29 +81,29 @@
   <!-- ========== QUEUE ========== -->
   <section id="tab-queue" class="tab hidden">
     <div class="row">
-      <button id="uploadNowBtn" class="primary">Upload now</button>
+      <button id="uploadNowBtn" class="primary" data-i18n="uploadNow">Nahrať teraz</button>
       <span id="queueInfo" class="muted"></span>
     </div>
     <ul id="queueList" class="files"></ul>
-    <p id="queueEmpty" class="muted">Nothing waiting for upload.</p>
-    <button id="demoClear" class="ghost hidden">Delete demo storage</button>
+    <p id="queueEmpty" class="muted" data-i18n="queueEmpty">Nič nečaká na nahratie.</p>
+    <button id="demoClear" class="ghost hidden" data-i18n="demoClear">Vymazať demo úložisko</button>
   </section>
 
   <!-- ========== SEARCH ========== -->
   <section id="tab-search" class="tab hidden">
     <form id="searchForm" autocomplete="off">
-      <label>VIN <input id="sVin" autocapitalize="characters" spellcheck="false"></label>
-      <label>Car plate <input id="sPlate" autocapitalize="characters" spellcheck="false"></label>
-      <label>Service order number <input id="sSo" autocapitalize="characters" spellcheck="false"></label>
+      <label><span data-i18n="L_vin">VIN</span> <input id="sVin" autocapitalize="characters" spellcheck="false"></label>
+      <label><span data-i18n="L_plate">ŠPZ</span> <input id="sPlate" autocapitalize="characters" spellcheck="false"></label>
+      <label><span data-i18n="L_serviceOrder">Číslo servisnej zákazky</span> <input id="sSo" autocapitalize="characters" spellcheck="false"></label>
       <div class="two">
-        <label>Service order date <input id="sFrom" type="date"></label>
-        <label>to (optional, range) <input id="sTo" type="date"></label>
+        <label><span data-i18n="L_serviceOrderDate">Dátum servisnej zákazky</span> <input id="sFrom" type="date"></label>
+        <label><span data-i18n="sTo">do (voliteľné, rozsah)</span> <input id="sTo" type="date"></label>
       </div>
-      <label>File type <select id="sType"></select></label>
-      <small class="hint">VIN and plate match anywhere in the value (e.g. last digits); order number matches the beginning. Fill any combination.</small>
+      <label><span data-i18n="fileType">Typ súboru</span> <select id="sType"></select></label>
+      <small class="hint" data-i18n="searchHint"></small>
       <div class="row">
-        <button type="submit" class="primary" id="searchBtn">Search</button>
-        <button type="button" id="searchClear" class="ghost">Clear</button>
+        <button type="submit" class="primary" id="searchBtn" data-i18n="search">Hľadať</button>
+        <button type="button" id="searchClear" class="ghost" data-i18n="clear">Vymazať</button>
       </div>
     </form>
     <div id="searchStatus" class="muted"></div>
@@ -111,9 +112,9 @@
 </main>
 
 <nav>
-  <button data-tab="upload" class="active">⬆ Upload</button>
-  <button data-tab="queue">⏳ Queue <span id="queueCount" class="count hidden">0</span></button>
-  <button data-tab="search">🔍 Search</button>
+  <button data-tab="upload" class="active">⬆ <span data-i18n="navUpload">Nahrať</span></button>
+  <button data-tab="queue">⏳ <span data-i18n="navQueue">Fronta</span> <span id="queueCount" class="count hidden">0</span></button>
+  <button data-tab="search">🔍 <span data-i18n="navSearch">Hľadať</span></button>
 </nav>
 
 <!-- hidden file inputs -->
@@ -128,26 +129,27 @@
   <video id="scanVideo" playsinline muted></video>
   <div class="scanframe"></div>
   <div id="scanMsg" class="scanmsg"></div>
-  <div class="scantools"><button id="scanTorch" class="hidden">🔦</button><input id="scanZoom" type="range" class="hidden" aria-label="Zoom"></div>
+  <div class="scantools"><button id="scanTorch" class="hidden">🔦</button><input id="scanZoom" type="range" class="hidden" data-i18n-aria="zoom" aria-label="Zoom"></div>
   <div class="scanbar">
-    <button id="scanSnap" class="primary">🔤 Read now</button>
-    <button id="scanOcrCam">📷 Photo → OCR</button>
-    <button id="scanOcrGal">🖼 Picture → OCR</button>
-    <button id="scanCancel" class="ghost">✕ Cancel</button>
+    <button id="scanSnap" class="primary" data-i18n="readNow">🔤 Prečítať teraz</button>
+    <button id="scanOcrCam" data-i18n="photoOcr">📷 Foto → OCR</button>
+    <button id="scanOcrGal" data-i18n="picOcr">🖼 Obrázok → OCR</button>
+    <button id="scanCancel" class="ghost" data-i18n="cancel">✕ Zrušiť</button>
   </div>
 </div>
 
 <!-- candidate chooser -->
 <div id="chooser" class="overlay hidden">
   <div class="sheet">
-    <h3 id="chooserTitle">Choose value</h3>
+    <h3 id="chooserTitle" data-i18n="chooseValue">Vyberte hodnotu</h3>
     <ul id="chooserList"></ul>
-    <button id="chooserCancel" class="ghost">Cancel</button>
+    <button id="chooserCancel" class="ghost" data-i18n="cancelPlain">Zrušiť</button>
   </div>
 </div>
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="app.js?v=7" type="module"></script>
+<script src="i18n.js?v=8"></script>
+<script src="app.js?v=8" type="module"></script>
 </body>
 </html>

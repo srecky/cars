@@ -1,8 +1,8 @@
 /* Service worker: offline app shell + cached OCR/barcode engines. Graph/login requests are never touched. */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL_CACHE = 'cf-shell-' + VERSION;
 const VENDOR_CACHE = 'cf-vendor-' + VERSION;
-const SHELL = ['./', 'index.html', 'app.js', 'styles.css', 'manifest.webmanifest', 'redirect.html', 'config.jsonc',
+const SHELL = ['./', 'index.html', 'app.js', 'i18n.js', 'styles.css', 'manifest.webmanifest', 'redirect.html', 'config.jsonc',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'vendor/msal-browser.min.js', 'vendor/msal-redirect-bridge.min.js'];
 // heavy engines, cached once after first online start (needed for offline OCR / scanning)

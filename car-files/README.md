@@ -35,7 +35,7 @@ Serve `config.jsonc` as plain text. Locally: `python3 -m http.server 8099` in th
 ## 2. Configuration – `config.jsonc`
 Everything adjustable is in this one file (comments inside): tenant/app IDs, SharePoint site/library/root folder, column names,
 folder and file-name templates, required fields, upload-date source, image resize, allowed files, regexes for VIN/plate/order,
-barcode formats, offline retry, search limits, locale/title/colour. Changes are picked up on the next online start.
+barcode formats, offline retry, search limits, default language/title/colour. Changes are picked up on the next online start.
 
 ## 3. How it behaves
 * **Automatic scan**: *Scan* next to the VIN / plate field (the combined *Scan car* button is commented out in `index.html`) opens the camera and reads barcodes/QR and, without any button, the text of the chosen field (plate or VIN) from the live picture. A value is filled when read consistently; if several readings are plausible a list is offered. `scan.autoText` in `config.jsonc` switches it off.

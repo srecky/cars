@@ -2,7 +2,7 @@
 'use strict';
 
 // show unexpected script errors on screen (helps to diagnose problems on a phone)
-window.addEventListener('error', e => { const b = document.getElementById('banner'); if (b) { b.textContent = 'Error: ' + (e.message || e.error); b.classList.remove('hidden'); } });
+window.addEventListener('error', e => { const b = document.getElementById('banner'); if (b) { b.textContent = (window.t ? t('err') : 'Error: ') + (e.message || e.error); b.classList.remove('hidden'); } });
 window.addEventListener('unhandledrejection', e => console.warn('unhandled', e.reason));
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -37,7 +37,7 @@ const configured = () => CFG && CFG.azure.clientId && !/^0+(-0+)*$/.test(CFG.azu
 /* ----------------------------------------------------------------- helpers */
 const ymd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const stamp = (d = new Date()) => ymd(d).replace(/-/g, '') + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0') + String(d.getSeconds()).padStart(2, '0');
-const fmtDate = s => { if (!s) return ''; const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(CFG?.ui?.locale || undefined); };
+const fmtDate = s => { if (!s) return ''; const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(window.I18N ? I18N.locale : undefined); };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const normVin = v => (v || '').toUpperCase().replace(/\s+/g, '');
@@ -99,8 +99,8 @@ const DB = {
 
 /* -------------------------------------------------------------------- auth */
 async function initAuth() {
-  if (DEMO()) { account = { username: 'demo' }; banner('DEMO MODE - nothing is sent to SharePoint; files stay in this browser only (config.jsonc: demo.enabled).'); $('#authBtn').classList.add('hidden'); $('#demoClear').classList.remove('hidden'); return; }
-  if (!configured()) { banner('Not configured: set azure.clientId / tenantId and the SharePoint site in config.jsonc.'); return; }
+  if (DEMO()) { account = { username: 'demo' }; banner(t('demoBanner')); $('#authBtn').classList.add('hidden'); $('#demoClear').classList.remove('hidden'); return; }
+  if (!configured()) { banner(t('notConfigured')); return; }
   if (!window.msal) return;
   msalApp = new msal.PublicClientApplication({
     auth: {
@@ -113,24 +113,24 @@ async function initAuth() {
     cache: { cacheLocation: 'localStorage' }
   });
   await msalApp.initialize();
-  try { await msalApp.handleRedirectPromise(); } catch (e) { banner('Sign-in failed: ' + (e.errorMessage || e.message)); }
+  try { await msalApp.handleRedirectPromise(); } catch (e) { banner(t('signInFailed', { m: e.errorMessage || e.message })); }
   const accs = msalApp.getAllAccounts();
   if (accs.length) { account = accs[0]; msalApp.setActiveAccount(account); }
   renderAuth();
 }
 function renderAuth() {
   const b = $('#authBtn');
-  b.textContent = account ? 'Sign out' : 'Sign in';
+  b.textContent = account ? t('signOut') : t('signIn');
   b.title = account ? account.username : '';
   b.classList.toggle('hidden', !msalApp);
 }
 async function signIn() {
-  if (!navigator.onLine) return toast('You are offline. Sign in when connected.');
+  if (!navigator.onLine) return toast(t('offlineSignIn'));
   await msalApp.loginRedirect({ scopes: CFG.azure.scopes });
 }
 async function signOut() { await msalApp.logoutRedirect({ account }); }
 
-class AuthError extends Error { constructor(m) { super(m || 'Sign in required'); this.isAuth = true; } }
+class AuthError extends Error { constructor(m) { super(m || t('signInRequired')); this.isAuth = true; } }
 async function getToken() {
   if (!msalApp || !account) throw new AuthError();
   try {
@@ -231,7 +231,7 @@ let uploading = false, retryTimer = null;
 async function processQueue() {
   if (uploading) return;
   if (!navigator.onLine) return;
-  if (!account) { const n = (await DB.all()).length; if (n) banner('Sign in to upload ' + n + ' queued file(s).'); return; }
+  if (!account) { const n = (await DB.all()).length; if (n) banner(t('signInToUpload', { n })); return; }
   uploading = true; if (!DEMO()) banner('');
   let stop = false, done = 0;
   try {
@@ -252,14 +252,14 @@ async function processQueue() {
         if (!DEMO()) await setFields(driveId, it.driveItemId, it, uploadDate);
         await DB.del(it.id); done++;
       } catch (e) {
-        if (e.isAuth) { it.status = 'pending'; await DB.put(it); account = null; renderAuth(); banner('Session expired - sign in again to continue uploading. Your files are safe in the queue.'); stop = true; }
+        if (e.isAuth) { it.status = 'pending'; await DB.put(it); account = null; renderAuth(); banner(t('sessionExpiredQueue')); stop = true; }
         else if (isNetErr(e)) { it.status = 'pending'; await DB.put(it); stop = true; scheduleRetry(); }
         else { it.status = 'error'; it.error = e.message; await DB.put(it); }
       }
       await renderQueue();
     }
   } finally { uploading = false; }
-  if (done) toast(DEMO() ? `${done} file(s) stored in demo storage` : `${done} file(s) uploaded to SharePoint`);
+  if (done) toast(t(DEMO() ? 'storedDemo' : 'uploaded', { n: done }));
   await renderQueue();
 }
 function scheduleRetry() {
@@ -271,13 +271,13 @@ async function renderQueue() {
   const items = (await DB.all()).sort((a, b) => a.id - b.id);
   const cnt = $('#queueCount'); cnt.textContent = items.length; cnt.classList.toggle('hidden', !items.length);
   $('#queueEmpty').classList.toggle('hidden', !!items.length);
-  $('#queueInfo').textContent = items.length ? `${items.length} file(s)` : '';
+  $('#queueInfo').textContent = items.length ? t('nFiles', { n: items.length }) : '';
   const ul = $('#queueList');
   ul.innerHTML = items.map(it => {
     const m = it.meta, label = [it.fileType, m.vin, m.plate, m.serviceOrder, fmtDate(m.serviceOrderDate)].filter(Boolean).join(' · ');
-    const st = it.status === 'error' ? `<span class="st-error">Error: ${esc(it.error)}</span>` : it.status === 'uploading' ? '<span class="st-uploading">Uploading…</span>' : '<span>Waiting for upload</span>';
+    const st = it.status === 'error' ? `<span class="st-error">${esc(t('qError', { m: it.error }))}</span>` : it.status === 'uploading' ? `<span class="st-uploading">${t('qUploading')}</span>` : `<span>${t('qWaiting')}</span>`;
     return `<li data-id="${it.id}"><div class="ico">${fileIcon(it.type, it.name)}</div><div class="meta"><b>${esc(it.name)}</b><span>${esc(label)} · ${fmtSize(it.blob.size)}</span><br>${st}</div>` +
-      `${it.status === 'error' ? '<button data-act="retry">↻</button>' : ''}<button data-act="del" title="Remove">🗑</button></li>`;
+      `${it.status === 'error' ? '<button data-act="retry">↻</button>' : ''}<button data-act="del" title="${t('remove')}">🗑</button></li>`;
   }).join('');
 }
 
@@ -317,7 +317,7 @@ function applyTypes(values) {
   if (!values?.length) return;
   CFG.fileTypes.values = withFallback(values);
   const bs = $('#batchType').value, ss = $('#sType').value;
-  $('#batchType').innerHTML = typeOptions(bs, '- choose -'); $('#sType').innerHTML = typeOptions(ss, 'Any');
+  $('#batchType').innerHTML = typeOptions(bs, t('typeChoose')); $('#sType').innerHTML = typeOptions(ss, t('typeAny'));
   renderPending();
 }
 async function refreshFileTypes() {
@@ -364,7 +364,7 @@ async function maybeResize(file) {
 async function addFiles(list, cameraShot = false) {
   const max = CFG.files.maxFileSizeMB * 1048576;
   for (let f of list) {
-    if (f.size > max) { toast(`${f.name}: larger than ${CFG.files.maxFileSizeMB} MB`); continue; }
+    if (f.size > max) { toast(t('tooLarge', { name: f.name, mb: CFG.files.maxFileSizeMB })); continue; }
     f = await maybeResize(f);
     let name = f.name || 'file';
     if (cameraShot && (!f.name || /^image\.(jpe?g|png)$/i.test(f.name))) name = 'photo' + (extOf(f.name) || '.jpg');
@@ -375,28 +375,28 @@ async function addFiles(list, cameraShot = false) {
 function renderPending() {
   $('#pendingEmpty').classList.toggle('hidden', !!pending.length);
   $('#pending').innerHTML = pending.map((p, i) =>
-    `<li data-i="${i}">${p.url ? `<img src="${p.url}" alt="">` : `<div class="ico">${fileIcon(p.type, p.name)}</div>`}<div class="meta"><b>${esc(p.name)}</b><span>${fmtSize(p.blob.size)}</span><br><select class="ftype" data-i="${i}">${typeOptions(p.fileType, '- select type -')}</select></div><button type="button" data-act="rm">✕</button></li>`).join('');
+    `<li data-i="${i}">${p.url ? `<img src="${p.url}" alt="">` : `<div class="ico">${fileIcon(p.type, p.name)}</div>`}<div class="meta"><b>${esc(p.name)}</b><span>${fmtSize(p.blob.size)}</span><br><select class="ftype" data-i="${i}">${typeOptions(p.fileType, t('typeSelect'))}</select></div><button type="button" data-act="rm">✕</button></li>`).join('');
   $('#batchTypeRow').classList.toggle('hidden', pending.length < 2);
 }
 
 const F = { vin: () => $('#vin'), plate: () => $('#plate'), serviceOrder: () => $('#serviceOrder'), serviceOrderDate: () => $('#serviceOrderDate') };
-const LABEL = { vin: 'VIN', plate: 'Car plate', serviceOrder: 'Service order number', serviceOrderDate: 'Service order date' };
+const LABEL = new Proxy({}, { get: (_, k) => t('L_' + String(k)) });
 function formMeta() {
   return { vin: normVin(F.vin().value), plate: normPlate(F.plate().value), serviceOrder: normSo(F.serviceOrder().value), serviceOrderDate: F.serviceOrderDate().value };
 }
 function validate(m) {
   const S = CFG.storage;
-  for (const k of S.requiredFields || []) if (!m[k]) return `${LABEL[k]} is required.`;
-  if ((S.requireAnyOf || []).length && !S.requireAnyOf.some(k => m[k])) return 'Fill at least one of: ' + S.requireAnyOf.map(k => LABEL[k]).join(', ') + '.';
-  if (!pending.length) return 'Add at least one file.';
-  if (FT().required && pending.some(p => !p.fileType)) return 'Select the type of every file.';
+  for (const k of S.requiredFields || []) if (!m[k]) return t('reqField', { label: LABEL[k] });
+  if ((S.requireAnyOf || []).length && !S.requireAnyOf.some(k => m[k])) return t('reqAny', { list: S.requireAnyOf.map(k => LABEL[k]).join(', ') });
+  if (!pending.length) return t('addFile');
+  if (FT().required && pending.some(p => !p.fileType)) return t('selTypeAll');
   return '';
 }
 function vinHint() {
   const v = normVin(F.vin().value), h = $('#vinHint');
   if (!v) { h.textContent = ''; return; }
   const ok = new RegExp('^(?:' + CFG.fields.vinRegex + ')$').test(v);
-  h.textContent = ok ? '' : `Check the VIN (${v.length} characters; expected format ${CFG.fields.vinRegex})`;
+  h.textContent = ok ? '' : t('vinHint', { n: v.length, re: CFG.fields.vinRegex });
   h.classList.toggle('warn', !ok);
 }
 function resetForm() {
@@ -416,9 +416,9 @@ async function onSave(e) {
       await DB.add({ createdAt: now.getTime(), captureDate: cd, stamp: st, seq: seq++, meta: m, name: p.name, type: p.type, blob: p.blob, fileType: p.fileType, status: 'pending' });
     }
     const n = pending.length; resetForm(); await renderQueue();
-    toast(navigator.onLine && account ? `${n} file(s) saved - uploading…` : `${n} file(s) saved in queue - will upload when online and signed in`);
+    toast(t(navigator.onLine && account ? 'savedUploading' : 'savedQueue', { n }));
     processQueue();
-  } catch (ex) { box.textContent = 'Could not save locally: ' + ex.message; box.classList.remove('hidden'); }
+  } catch (ex) { box.textContent = t('saveFail', { m: ex.message }); box.classList.remove('hidden'); }
   finally { $('#saveBtn').disabled = false; }
 }
 
@@ -426,7 +426,7 @@ async function onSave(e) {
 const loaded = {};
 function loadScript(src) {
   return loaded[src] ||= new Promise((res, rej) => {
-    const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => { delete loaded[src]; rej(new Error('Cannot load ' + src + ' (open the app once while online)')); };
+    const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => { delete loaded[src]; rej(new Error(t('cannotLoad', { src }))); };
     document.head.appendChild(s);
   });
 }
@@ -843,7 +843,7 @@ async function locateAndRead(field, blob) {
     if (field === 'plate') { // 1) bright plate-shaped blobs (levelled, binarised), 2) generic text-line regions below
       const rects = findPlateRects(bmp); let k = 0;
       for (const r of rects) {
-        toast(`Looking for ${LABEL[field]}… plate ${++k}/${rects.length}`, 60000);
+        toast(t('lookingPlate', { label: LABEL[field], k: ++k, n: rects.length }), 60000);
         for (const lv of ['warp', true, false]) {
           const cv = lv === 'warp' ? warpQuad(bmp, r.quad, 1400) : cropRect(bmp, r, lv);
           if (!cv) continue;
@@ -859,7 +859,7 @@ async function locateAndRead(field, blob) {
     }
     const regs = field === 'vin' ? [...findTextBands(bmp, 5, 4), ...findTextRegions(bmp, aMin, aMax, 12, 0.6)] : findTextRegions(bmp, aMin, aMax, 10, 0.3);
     for (const r of regs) {
-      toast(`Looking for ${LABEL[field]}… ${++i}/${regs.length}`, 60000);
+      toast(t('lookingGeneric', { label: LABEL[field], i: ++i, n: regs.length }), 60000);
       const c = document.createElement('canvas'); c.width = Math.round(r.w); c.height = Math.round(r.h);
       c.getContext('2d').drawImage(bmp, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
       for (const invert of i <= 3 ? [false, true] : [false]) {
@@ -872,7 +872,7 @@ async function locateAndRead(field, blob) {
       }
     }
     if (![...found.values()].some(c => c === 0)) { // nothing certain from the located lines: also read the whole picture
-      toast('Reading all text in the picture (OCR)…', 60000);
+      toast(t('readingAll'), 60000);
       const full = await ocrSource(bmp, bmp.width, bmp.height, field, {});
       console.debug('region full', JSON.stringify(full));
       const cs = candidates(field, full, true, false);
@@ -889,8 +889,8 @@ async function locateAndRead(field, blob) {
       const ranked = [...found.entries()].sort((a, b) => rk(a) - rk(b));
       const best = ranked[0];
       let v = best[0];
-      if (ranked.length > 1 && !(best[1] === 0 && ranked[1][1] > 0 && (votes.get(best[0]) || 0) >= 1 && rk(ranked[1]) - rk(best) >= 0.5)) v = await chooser(`Choose ${LABEL[field]}`, ranked.slice(0, 8).map(r => r[0]));
-      if (v) setField(field, v, 'Recognised by OCR - please check the value');
+      if (ranked.length > 1 && !(best[1] === 0 && ranked[1][1] > 0 && (votes.get(best[0]) || 0) >= 1 && rk(ranked[1]) - rk(best) >= 0.5)) v = await chooser(t('chooseVal', { label: LABEL[field] }), ranked.slice(0, 8).map(r => r[0]));
+      if (v) setField(field, v, t('ocrNote'));
       return true;
     }
   } finally { bmp.close?.(); }
@@ -923,49 +923,49 @@ async function resolveValue(field, texts, fromOcr, strict = false) {
   }
   if (!cands.length && fromOcr) {
     const words = [...new Set((texts[0] || '').toUpperCase().split(/[^A-Z0-9\-/]+/).filter(w => w.length >= 4))].slice(0, 20);
-    if (!words.length) { toast('Nothing recognised - enter the value manually'); return; }
-    const pick = await chooser(`No ${LABEL[field]} pattern found - pick text`, words);
+    if (!words.length) { toast(t('nothingRecog')); return; }
+    const pick = await chooser(t('pickText', { label: LABEL[field] }), words);
     if (pick) setField(field, pick);
     return;
   }
   let v = cands[0];
-  if (cands.length > 1) v = await chooser(`Choose ${LABEL[field]}`, cands);
-  if (v) setField(field, v, fromOcr ? 'Recognised by OCR - please check the value' : 'Code scanned');
+  if (cands.length > 1) v = await chooser(t('chooseVal', { label: LABEL[field] }), cands);
+  if (v) setField(field, v, fromOcr ? t('ocrNote') : t('codeScanned'));
 }
 
 async function handleImageForField(field, blob, opts = {}) {
   if (field === 'auto') { for (const f of ['vin', 'plate']) await handleImageForField(f, blob, opts); return; }
   try {
-    toast('Reading picture…', 60000);
+    toast(t('readingPic'), 60000);
     let texts = [];
     try { texts = await decodeBarcodeBlob(blob); } catch (e) { console.warn('barcode', e); }
     if (texts.length) { hideToast(); await resolveValue(field, texts, false); return; }
-    if (!CFG.ocr.enabled) { toast('No code found'); return; }
-    if (field === 'vin' || field === 'plate') { toast(`Searching the picture for ${LABEL[field]}…`, 60000); if (await locateAndRead(field, blob)) return; }
-    toast('Reading all text in the picture (OCR)…', 60000);
+    if (!CFG.ocr.enabled) { toast(t('noCode')); return; }
+    if (field === 'vin' || field === 'plate') { toast(t('searchingPic', { label: LABEL[field] }), 60000); if (await locateAndRead(field, blob)) return; }
+    toast(t('readingAll'), 60000);
     let text = await ocrBlob(blob, field, opts);
     if (!candidates(field, text, true).length) { const t2 = await ocrBlob(blob, field, { ...opts, invert: true }); if (candidates(field, t2, true).length) text = t2; } // light text on dark background
     hideToast();
     await resolveValue(field, [text], true);
     if (field === 'serviceOrder' && !F.serviceOrderDate().value) {
       const d = findDate(text);
-      if (d) { F.serviceOrderDate().value = d; toast('Date taken from the picture - please check it', 5000); }
+      if (d) { F.serviceOrderDate().value = d; toast(t('dateTaken'), 5000); }
     }
-  } catch (e) { toast('Recognition failed: ' + e.message, 6000); }
+  } catch (e) { toast(t('recogFail', { m: e.message }), 6000); }
 }
 
 const NATIVE_FMT = { QRCode: 'qr_code', Code128: 'code_128', Code39: 'code_39', Code93: 'code_93', DataMatrix: 'data_matrix', EAN13: 'ean_13', EAN8: 'ean_8', ITF: 'itf', PDF417: 'pdf417', Aztec: 'aztec' };
 async function startScan(field) {
   const ov = $('#scanner'), video = $('#scanVideo'), msg = $('#scanMsg');
   $('.scanframe').classList.add('hidden');
-  ov.classList.remove('hidden'); msg.textContent = 'Point the camera at the vehicle';
+  ov.classList.remove('hidden'); msg.textContent = t('pointCam');
   scanState = { field, stop: false, stream: null, video, paused: false };
   const close = () => {
     scanState.stop = true; scanState.stream?.getTracks().forEach(t => t.stop()); video.srcObject = null; ov.classList.add('hidden');
   };
   scanState.close = close;
   try {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera API not available (HTTPS required)');
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error(t('noCamApi'));
     const Z = await zx();
     // native detector (Android Chrome etc.) is fast and good with 1D codes; zxing is the fallback / iOS
     let native = null;
@@ -987,7 +987,7 @@ async function startScan(field) {
     const want = field === 'auto' ? ['vin', 'plate'] : (field === 'vin' || field === 'plate') ? [field] : [];
     const done = {}, agg = { vin: new Map(), plate: new Map() }, asked = {};
     let rounds = 0, busy = false;
-    const label = () => want.length ? 'Looking for ' + want.map(f => `${LABEL[f]} ${done[f] ? '✓ ' + F[f]().value : '…'}`).join(' · ') : 'Scanning for a code…';
+    const label = () => want.length ? t('lookingFor', { list: want.map(f => `${LABEL[f]} ${done[f] ? '✓ ' + F[f]().value : '…'}`).join(' · ') }) : t('scanningCode');
     const finishIfDone = () => { if (want.length && want.every(f => done[f])) close(); };
     const found = async texts => {
       if (field === 'auto') { // route a barcode to the VIN field; keep scanning for the plate
@@ -1011,10 +1011,10 @@ async function startScan(field) {
           if (!ranked.length) continue;
           const b = ranked[0], second = ranked[1];
           const stable = (b.a.hits >= 2 || (f === 'vin' && vinCheckOk(b.v))) && (!second || second.rk - b.rk >= 0.5);
-          if (stable) { done[f] = true; setField(f, b.v, `${LABEL[f]} recognised automatically - please check`); navigator.vibrate?.(60); }
+          if (stable) { done[f] = true; setField(f, b.v, t('recogAuto', { label: LABEL[f] })); navigator.vibrate?.(60); }
           else if (!asked[f] && rounds >= 3 && (b.a.hits >= 2 || rounds >= 5)) { // several plausible readings: let the user pick
             asked[f] = true; scanState.paused = true;
-            const v = await chooser(`Choose ${LABEL[f]}`, ranked.slice(0, 6).map(x => x.v));
+            const v = await chooser(t('chooseVal', { label: LABEL[f] }), ranked.slice(0, 6).map(x => x.v));
             scanState.paused = false; if (v) { done[f] = true; setField(f, v); }
           }
         }
@@ -1044,12 +1044,12 @@ async function startScan(field) {
     };
     tick();
   } catch (e) {
-    msg.textContent = 'Live scan unavailable: ' + (e.message || e) + '. Use a picture (OCR) or type the value.';
+    msg.textContent = t('liveUnavail', { m: e.message || e });
   }
 }
 // OCR of the part of the live picture inside the white frame (e.g. licence plate)
 async function snapText() {
-  if (!scanState?.video?.videoWidth) return toast('Camera not ready');
+  if (!scanState?.video?.videoWidth) return toast(t('camNotReady'));
   const v = scanState.video;
   const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
   c.getContext('2d').drawImage(v, 0, 0);
@@ -1088,10 +1088,10 @@ async function doSearch(e) {
   e?.preventDefault();
   const st = $('#searchStatus'), out = $('#results');
   const { filter, contains } = buildQuery();
-  if (!filter && !contains.length) { st.textContent = 'Enter at least one search criterion.'; return; }
-  if (!navigator.onLine) { st.textContent = 'Search is available only when online.'; return; }
-  if (!account) { st.textContent = 'Sign in first.'; return; }
-  st.textContent = 'Searching…'; out.innerHTML = ''; $('#searchBtn').disabled = true;
+  if (!filter && !contains.length) { st.textContent = t('searchNeed'); return; }
+  if (!navigator.onLine) { st.textContent = t('searchOnline'); return; }
+  if (!account) { st.textContent = t('searchSignIn'); return; }
+  st.textContent = t('searching'); out.innerHTML = ''; $('#searchBtn').disabled = true;
   try {
     if (DEMO()) { renderResults((await demoSearch()).slice(0, CFG.search.maxResults), false); return; }
     const driveId = await getDriveId(), C = CFG.columns, S = CFG.search;
@@ -1108,16 +1108,18 @@ async function doSearch(e) {
         if (contains.every(([col, v]) => String(f[col] || '').toUpperCase().includes(v))) rows.push(x);
       }
       url = r['@odata.nextLink'] || '';
-      if (contains.length) st.textContent = `Searching… scanned ${scanned}, found ${rows.length}`;
+      if (contains.length) st.textContent = t('searchingProg', { s: scanned, f: rows.length });
       if (rows.length >= S.maxResults) { truncated = !!url; break; }
       if (scanned >= maxScan && url) { truncated = true; break; }
     }
     renderResults(rows.slice(0, S.maxResults), truncated);
   } catch (ex) {
-    st.textContent = ex.isAuth ? 'Session expired - sign in again.' : isNetErr(ex) ? 'Network error.' : 'Search failed: ' + ex.message;
+    st.textContent = ex.isAuth ? t('sessionExpSearch') : isNetErr(ex) ? t('netErr') : t('searchFail', { m: ex.message });
   } finally { $('#searchBtn').disabled = false; }
 }
+let lastResults = null;
 function renderResults(rows, more) {
+  lastResults = [rows, more];
   const C = CFG.columns, groups = new Map();
   for (const r of rows) {
     const f = r.fields || {};
@@ -1127,10 +1129,10 @@ function renderResults(rows, more) {
     groups.get(k).files.push({ ...r.driveItem, ftype: f[C.fileType] || '' });
   }
   const list = [...groups.values()].sort((a, b) => b.date.localeCompare(a.date) || a.so.localeCompare(b.so));
-  $('#searchStatus').textContent = rows.length ? `${rows.length} file(s) in ${list.length} service order group(s)` + (more ? ' - more results exist, refine the search' : '') : 'No files found.';
+  $('#searchStatus').textContent = rows.length ? t('resultSummary', { n: rows.length, g: list.length }) + (more ? t('moreResults') : '') : t('noFiles');
   const chip = (t, v, f) => v ? `<span class="chip" data-f="${f}" data-v="${esc(v)}">${t} ${esc(f === 'date' ? fmtDate(v) : v)}</span>` : '';
   $('#results').innerHTML = list.map(g =>
-    `<div class="group"><h3>${chip('SO', g.so, 'so')}${chip('VIN', g.vin, 'vin')}${chip('Plate', g.plate, 'plate')}${chip('', g.date, 'date')}</h3><ul class="files">` +
+    `<div class="group"><h3>${chip(t('chipSo'), g.so, 'so')}${chip('VIN', g.vin, 'vin')}${chip(t('chipPlate'), g.plate, 'plate')}${chip('', g.date, 'date')}</h3><ul class="files">` +
     g.files.sort((a, b) => a.name.localeCompare(b.name)).map(d =>
       `<li><a href="${esc(d.webUrl)}" target="_blank" rel="noopener"><div class="ico">${fileIcon(d.file?.mimeType, d.name)}</div><div class="meta"><b>${esc(d.name)}</b><span>${d.ftype ? esc(d.ftype) + ' · ' : ''}${fmtSize(d.size || 0)}</span></div></a></li>`).join('') +
     '</ul></div>').join('');
@@ -1142,12 +1144,35 @@ function showTab(t) {
   $$('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
   if (t === 'queue') renderQueue();
 }
+function langOptions(full) {
+  const sel = $('#langSel'); if (!sel) return;
+  sel.innerHTML = I18N.LANGS.map(l => `<option value="${l.code}">${full ? l.name : l.short}</option>`).join('');
+  sel.value = I18N.lang;
+}
+function relang() {
+  I18N.apply(); langOptions(false);
+  renderAuth(); netState(); vinHint();
+  if (CFG) {
+    document.title = CFG.ui.appTitle;
+    const bs = $('#batchType').value, ss = $('#sType').value;
+    $('#batchType').innerHTML = typeOptions(bs, t('typeChoose')); $('#sType').innerHTML = typeOptions(ss, t('typeAny'));
+    $('#uploadDateView').value = fmtDate(ymd());
+    if (DEMO()) banner(t('demoBanner'));
+    renderPending(); renderQueue();
+    if (lastResults && $('#results').innerHTML) renderResults(...lastResults);
+  }
+}
 function netState() {
   const b = $('#netBadge'); const on = navigator.onLine;
-  b.textContent = on ? 'online' : 'offline'; b.className = 'badge ' + (on ? 'online' : 'offline');
+  b.textContent = on ? t('online') : t('offline'); b.className = 'badge ' + (on ? 'online' : 'offline');
 }
 
 function wire() {
+  langOptions(false);
+  const ls = $('#langSel');
+  ls.onfocus = () => { langOptions(true); };
+  ls.onchange = e => { I18N.set(e.target.value); relang(); ls.blur(); };
+  ls.onblur = () => langOptions(false);
   $$('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
   $('#authBtn').onclick = () => (account ? signOut() : signIn()).catch(e => toast(e.message));
   $('#form').onsubmit = onSave;
@@ -1169,8 +1194,8 @@ function wire() {
   $('#inCamera').onchange = async e => { await addFiles([...e.target.files], true); e.target.value = ''; };
   $('#inGallery').onchange = async e => { await addFiles([...e.target.files]); e.target.value = ''; };
   $('#inFiles').onchange = async e => { await addFiles([...e.target.files]); e.target.value = ''; };
-  $('#batchType').innerHTML = typeOptions('', '- choose -');
-  $('#sType').innerHTML = typeOptions('', 'Any');
+  $('#batchType').innerHTML = typeOptions('', t('typeChoose'));
+  $('#sType').innerHTML = typeOptions('', t('typeAny'));
   $('#batchType').onchange = e => { batchDefault = e.target.value; if (batchDefault) { pending.forEach(p => p.fileType = batchDefault); renderPending(); } };
   $('#pending').onchange = e => { const s = e.target.closest('.ftype'); if (s) pending[+s.dataset.i].fileType = s.value; };
   $('#pending').onclick = e => { const li = e.target.closest('li'); if (e.target.closest('[data-act=rm]') && li) { const [p] = pending.splice(+li.dataset.i, 1); p.url && URL.revokeObjectURL(p.url); renderPending(); } };
@@ -1178,7 +1203,7 @@ function wire() {
   $('#queueList').onclick = async e => {
     const li = e.target.closest('li'), act = e.target.closest('button')?.dataset.act; if (!li || !act) return;
     const id = +li.dataset.id;
-    if (act === 'del') { if (confirm('Remove this file from the upload queue? It will NOT be uploaded.')) { await DB.del(id); renderQueue(); } }
+    if (act === 'del') { if (confirm(t('confirmRemove'))) { await DB.del(id); renderQueue(); } }
     if (act === 'retry') { const it = (await DB.all()).find(x => x.id === id); if (it) { it.retry = true; it.status = 'pending'; await DB.put(it); processQueue(); } }
   };
   $('#uploadNowBtn').onclick = async () => {
@@ -1187,7 +1212,7 @@ function wire() {
     processQueue();
   };
 
-  $('#demoClear').onclick = async () => { if (confirm('Delete all files stored in demo mode?')) { await DB.demoClear(); toast('Demo storage cleared'); } };
+  $('#demoClear').onclick = async () => { if (confirm(t('confirmDemo'))) { await DB.demoClear(); toast(t('demoCleared')); } };
   $('#searchForm').onsubmit = doSearch;
   $('#searchClear').onclick = () => { $('#searchForm').reset(); $('#results').innerHTML = ''; $('#searchStatus').textContent = ''; };
   $('#results').onclick = e => {
@@ -1202,9 +1227,9 @@ function wire() {
 }
 
 async function main() {
-  netState();
-  try { CFG = await loadConfig(); } catch (e) { banner('Cannot load config.jsonc: ' + e.message); return; }
-  document.title = CFG.ui.appTitle; $('#appTitle').textContent = CFG.ui.appTitle;
+  I18N.init(); netState();
+  try { CFG = await loadConfig(); } catch (e) { banner(t('cfgLoadErr', { m: e.message })); return; }
+  I18N.init(CFG.ui.defaultLanguage); relang(); document.title = CFG.ui.appTitle; $('#appTitle').textContent = CFG.ui.appTitle;
   $('meta[name=theme-color]').content = CFG.ui.themeColor;
   try { const t = JSON.parse(localStorage.getItem(TYPES_KEY) || 'null'); if (t?.length) { CFG.fileTypes.values = withFallback(t); typesFromSP = true; } else CFG.fileTypes.values = withFallback(CFG.fileTypes.values); } catch { /* ignore */ }
   $('#inFiles').accept = CFG.files.accept || '*/*';

@@ -133,7 +133,7 @@
   // ---- UI ----
   "ui": {
     "appTitle": "Car Files",
-    "locale": "en-GB",                // date display, e.g. sk-SK, cs-CZ, sv-SE, en-GB
+    "defaultLanguage": "sk",          // sk = Slovenčina, cs = Čeština, en = American English (the user's choice in the header selector is remembered on the device)
     "themeColor": "#0b5cad"
   }
 }

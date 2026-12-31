@@ -41,13 +41,13 @@ barcode formats, offline retry, search limits, locale/title/colour. Changes are 
 * **Offline**: *Save* stores files in the device (IndexedDB queue). They upload automatically when online and signed in
   (on app start, when connectivity returns, when the app is brought to front, or *Upload now*). Search/browse need a connection.
   iOS/Android do not allow uploads while the app is closed – open the app to finish the upload.
-* **Search**: VIN, plate, order number (prefix match; VIN exact when 17 chars), date or date range. Results are grouped per
+* **Search**: VIN, plate, order number (VIN and plate: anywhere in the value; order number: prefix), date or date range. Results are grouped per
   service order; tapping a chip (SO / VIN / plate / date) shows everything belonging to it. Files open in SharePoint.
 
 ## 4. Known limitations
 * Sign-in cannot happen offline. Sign in once online; the token is refreshed silently (browser refresh tokens last up to 24 h
   without activity) – if it expires the queue stays on the device and uploads after the next sign-in.
-* Search matches the *beginning* of VIN/plate/order (SharePoint/Graph filter limit); it does not find the last digits of a VIN.
+* VIN/plate search is full-text (contains), done in the app by reading library metadata page by page, so it is slower on a very large library unless narrowed by date / order number / full VIN. `search.fulltext` and `search.maxScanItems` control it. Order number matches the beginning.
 * OCR quality depends on the picture; always check the value. Bundled OCR language: English (Latin script digits/letters).
 * The regexes for plate and service-order number in `config.jsonc` are generic placeholders – tune them to real Hedin formats.
 * Not tested against a live Hedin tenant (sandbox had none). Tested locally: OCR, QR decode, offline shell, queue, Graph request shapes (mocked).

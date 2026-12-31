@@ -520,37 +520,47 @@ async function onScanImage(e) {
 
 /* ------------------------------------------------------------------ search */
 const sq = s => s.replace(/'/g, "''");
-function buildFilter() {
-  const C = CFG.columns, parts = [];
+// Server-side filter (exact/prefix on indexed columns) + client-side "contains" for VIN / plate (full-text).
+function buildQuery() {
+  const C = CFG.columns, parts = [], contains = [];
+  const full = CFG.search.fulltext !== false;
   const vin = normVin($('#sVin').value), plate = normPlate($('#sPlate').value), so = normSo($('#sSo').value);
-  const pre = (col, v, exactLen) => parts.push(exactLen && v.length === exactLen ? `fields/${col} eq '${sq(v)}'` : `startswith(fields/${col},'${sq(v)}')`);
-  if (vin) pre(C.vin, vin, 17);
-  if (plate) pre(C.plate, plate);
-  if (so) pre(C.serviceOrder, so);
+  if (vin) { if (vin.length === 17 || !full) parts.push(vin.length === 17 ? `fields/${C.vin} eq '${sq(vin)}'` : `startswith(fields/${C.vin},'${sq(vin)}')`); else contains.push([C.vin, vin]); }
+  if (plate) { if (!full) parts.push(`startswith(fields/${C.plate},'${sq(plate)}')`); else contains.push([C.plate, plate]); }
+  if (so) parts.push(`startswith(fields/${C.serviceOrder},'${sq(so)}')`);
   const from = $('#sFrom').value, to = $('#sTo').value;
   if (from && !to) parts.push(`fields/${C.serviceOrderDateKey} eq '${from}'`);
   else { if (from) parts.push(`fields/${C.serviceOrderDateKey} ge '${from}'`); if (to) parts.push(`fields/${C.serviceOrderDateKey} le '${to}'`); }
-  return parts.join(' and ');
+  return { filter: parts.join(' and '), contains };
 }
 async function doSearch(e) {
   e?.preventDefault();
   const st = $('#searchStatus'), out = $('#results');
-  const filter = buildFilter();
-  if (!filter) { st.textContent = 'Enter at least one search criterion.'; return; }
+  const { filter, contains } = buildQuery();
+  if (!filter && !contains.length) { st.textContent = 'Enter at least one search criterion.'; return; }
   if (!navigator.onLine) { st.textContent = 'Search is available only when online.'; return; }
   if (!account) { st.textContent = 'Sign in first.'; return; }
   st.textContent = 'Searching…'; out.innerHTML = ''; $('#searchBtn').disabled = true;
   try {
-    const driveId = await getDriveId(), C = CFG.columns;
+    const driveId = await getDriveId(), C = CFG.columns, S = CFG.search;
     const sel = [C.vin, C.plate, C.serviceOrder, C.serviceOrderDateKey, C.uploadDate].filter(Boolean).join(',');
-    let url = `/drives/${driveId}/list/items?$expand=fields($select=${sel}),driveItem($select=id,name,webUrl,size,file)&$filter=${encodeURIComponent(filter)}&$top=${CFG.search.pageSize}`;
-    const rows = [];
-    while (url && rows.length < CFG.search.maxResults) {
+    let url = `/drives/${driveId}/list/items?$expand=fields($select=${sel}),driveItem($select=id,name,webUrl,size,file)` + (filter ? `&$filter=${encodeURIComponent(filter)}` : '') + `&$top=${S.pageSize}`;
+    const rows = []; let scanned = 0, truncated = false;
+    const maxScan = S.maxScanItems || 20000;
+    while (url) {
       const r = await graph(url, { headers: { Prefer: 'HonorNonIndexedQueriesWarningMayFailRandomly' } });
-      rows.push(...r.value.filter(x => x.driveItem?.file));
+      scanned += r.value.length;
+      for (const x of r.value) {
+        if (!x.driveItem?.file) continue;
+        const f = x.fields || {};
+        if (contains.every(([col, v]) => String(f[col] || '').toUpperCase().includes(v))) rows.push(x);
+      }
       url = r['@odata.nextLink'] || '';
+      if (contains.length) st.textContent = `Searching… scanned ${scanned}, found ${rows.length}`;
+      if (rows.length >= S.maxResults) { truncated = !!url; break; }
+      if (scanned >= maxScan && url) { truncated = true; break; }
     }
-    renderResults(rows.slice(0, CFG.search.maxResults), !!url);
+    renderResults(rows.slice(0, S.maxResults), truncated);
   } catch (ex) {
     st.textContent = ex.isAuth ? 'Session expired - sign in again.' : isNetErr(ex) ? 'Network error.' : 'Search failed: ' + ex.message;
   } finally { $('#searchBtn').disabled = false; }

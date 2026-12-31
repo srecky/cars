@@ -93,6 +93,11 @@
 
   // ---- Search ----
   "search": {
+    // true = VIN and plate are matched anywhere inside the value (e.g. last 6 digits of VIN).
+    // Done in the app: it reads the library's metadata page by page (fast with narrowing criteria
+    // such as date / service order / full VIN, slower for a whole large library).
+    "fulltext": true,
+    "maxScanItems": 20000,            // stop reading after this many library items (result says "refine")
     "maxResults": 200,
     "pageSize": 100
   },

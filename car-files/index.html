@@ -60,6 +60,9 @@
         <button type="button" id="btnGallery">🖼 Gallery</button>
         <button type="button" id="btnFiles">📎 Files</button>
       </div>
+      <label id="batchTypeRow">Type for all files below
+        <select id="batchType"></select>
+      </label>
       <ul id="pending" class="files"></ul>
       <p id="pendingEmpty" class="muted">No files added yet.</p>
 
@@ -91,6 +94,7 @@
         <label>Service order date <input id="sFrom" type="date"></label>
         <label>to (optional, range) <input id="sTo" type="date"></label>
       </div>
+      <label>File type <select id="sType"></select></label>
       <small class="hint">VIN and plate match anywhere in the value (e.g. last digits); order number matches the beginning. Fill any combination.</small>
       <div class="row">
         <button type="submit" class="primary" id="searchBtn">Search</button>

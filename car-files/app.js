@@ -172,7 +172,7 @@ function targetPath(it, uploadDate) {
     VIN: m.vin, Plate: m.plate, ServiceOrder: m.serviceOrder, ServiceOrderDate: m.serviceOrderDate,
     Year: (m.serviceOrderDate || '').slice(0, 4), Month: (m.serviceOrderDate || '').slice(0, 7),
     UploadDate: uploadDate, CaptureStamp: it.stamp, Seq: String(it.seq).padStart(2, '0'),
-    OriginalName: it.name.replace(/\.[^.]+$/, '')
+    FileType: it.fileType, OriginalName: it.name.replace(/\.[^.]+$/, '')
   };
   const folders = S.folderTemplate.split('/').filter(Boolean).map(seg => fillTemplate(seg, vars));
   const root = (CFG.sharepoint.rootFolder || '').split('/').filter(Boolean).map(s => safe(s));
@@ -208,6 +208,7 @@ async function setFields(driveId, itemId, it, uploadDate) {
   put(C.serviceOrderDateKey, m.serviceOrderDate);
   if (m.serviceOrderDate) put(C.serviceOrderDate, m.serviceOrderDate + 'T12:00:00Z');
   put(C.uploadDate, uploadDate + 'T12:00:00Z');
+  put(C.fileType, it.fileType);
   for (let i = 0; i < 6; i++) { // list item may need a moment after upload
     try { return await graph(`/drives/${driveId}/items/${itemId}/listItem/fields`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(f) }); }
     catch (e) { if (e.status === 404 && i < 5) { await sleep(1500); continue; } throw e; }
@@ -259,7 +260,7 @@ async function renderQueue() {
   $('#queueInfo').textContent = items.length ? `${items.length} file(s)` : '';
   const ul = $('#queueList');
   ul.innerHTML = items.map(it => {
-    const m = it.meta, label = [m.vin, m.plate, m.serviceOrder, fmtDate(m.serviceOrderDate)].filter(Boolean).join(' · ');
+    const m = it.meta, label = [it.fileType, m.vin, m.plate, m.serviceOrder, fmtDate(m.serviceOrderDate)].filter(Boolean).join(' · ');
     const st = it.status === 'error' ? `<span class="st-error">Error: ${esc(it.error)}</span>` : it.status === 'uploading' ? '<span class="st-uploading">Uploading…</span>' : '<span>Waiting for upload</span>';
     return `<li data-id="${it.id}"><div class="ico">${fileIcon(it.type, it.name)}</div><div class="meta"><b>${esc(it.name)}</b><span>${esc(label)} · ${fmtSize(it.blob.size)}</span><br>${st}</div>` +
       `${it.status === 'error' ? '<button data-act="retry">↻</button>' : ''}<button data-act="del" title="Remove">🗑</button></li>`;
@@ -267,7 +268,15 @@ async function renderQueue() {
 }
 
 /* --------------------------------------------------------- pending (form) */
-let pending = []; // {blob,name,type,url}
+let pending = []; // {blob,name,type,url,fileType}
+let batchDefault = '';
+const FT = () => CFG.fileTypes || { values: [] };
+function defaultType(mime, name) {
+  if (batchDefault) return batchDefault;
+  const isImg = /^image\//.test(mime || '') || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(name || '');
+  return (isImg ? FT().defaultForImage : FT().defaultForOther) || '';
+}
+const typeOptions = (sel, blank) => `<option value="">${blank}</option>` + FT().values.map(v => `<option${v === sel ? ' selected' : ''}>${esc(v)}</option>`).join('');
 
 async function maybeResize(file) {
   const I = CFG.images;
@@ -291,14 +300,15 @@ async function addFiles(list, cameraShot = false) {
     f = await maybeResize(f);
     let name = f.name || 'file';
     if (cameraShot && (!f.name || /^image\.(jpe?g|png)$/i.test(f.name))) name = 'photo' + (extOf(f.name) || '.jpg');
-    pending.push({ blob: f, name, type: f.type || 'application/octet-stream', url: f.type.startsWith('image/') ? URL.createObjectURL(f) : null });
+    pending.push({ blob: f, name, type: f.type || 'application/octet-stream', fileType: defaultType(f.type, name), url: f.type.startsWith('image/') ? URL.createObjectURL(f) : null });
   }
   renderPending();
 }
 function renderPending() {
   $('#pendingEmpty').classList.toggle('hidden', !!pending.length);
   $('#pending').innerHTML = pending.map((p, i) =>
-    `<li data-i="${i}">${p.url ? `<img src="${p.url}" alt="">` : `<div class="ico">${fileIcon(p.type, p.name)}</div>`}<div class="meta"><b>${esc(p.name)}</b><span>${fmtSize(p.blob.size)}</span></div><button type="button" data-act="rm">✕</button></li>`).join('');
+    `<li data-i="${i}">${p.url ? `<img src="${p.url}" alt="">` : `<div class="ico">${fileIcon(p.type, p.name)}</div>`}<div class="meta"><b>${esc(p.name)}</b><span>${fmtSize(p.blob.size)}</span><br><select class="ftype" data-i="${i}">${typeOptions(p.fileType, '- select type -')}</select></div><button type="button" data-act="rm">✕</button></li>`).join('');
+  $('#batchTypeRow').classList.toggle('hidden', pending.length < 2);
 }
 
 const F = { vin: () => $('#vin'), plate: () => $('#plate'), serviceOrder: () => $('#serviceOrder'), serviceOrderDate: () => $('#serviceOrderDate') };
@@ -311,6 +321,7 @@ function validate(m) {
   for (const k of S.requiredFields || []) if (!m[k]) return `${LABEL[k]} is required.`;
   if ((S.requireAnyOf || []).length && !S.requireAnyOf.some(k => m[k])) return 'Fill at least one of: ' + S.requireAnyOf.map(k => LABEL[k]).join(', ') + '.';
   if (!pending.length) return 'Add at least one file.';
+  if (FT().required && pending.some(p => !p.fileType)) return 'Select the type of every file.';
   return '';
 }
 function vinHint() {
@@ -321,7 +332,7 @@ function vinHint() {
   h.classList.toggle('warn', !ok);
 }
 function resetForm() {
-  $('#form').reset(); pending.forEach(p => p.url && URL.revokeObjectURL(p.url)); pending = []; renderPending(); vinHint();
+  $('#form').reset(); pending.forEach(p => p.url && URL.revokeObjectURL(p.url)); pending = []; batchDefault = ''; $('#batchType').value = ''; renderPending(); vinHint();
   $('#uploadDateView').value = fmtDate(ymd());
 }
 async function onSave(e) {
@@ -334,7 +345,7 @@ async function onSave(e) {
   try {
     let seq = 1;
     for (const p of pending) {
-      await DB.add({ createdAt: now.getTime(), captureDate: cd, stamp: st, seq: seq++, meta: m, name: p.name, type: p.type, blob: p.blob, status: 'pending' });
+      await DB.add({ createdAt: now.getTime(), captureDate: cd, stamp: st, seq: seq++, meta: m, name: p.name, type: p.type, blob: p.blob, fileType: p.fileType, status: 'pending' });
     }
     const n = pending.length; resetForm(); await renderQueue();
     toast(navigator.onLine && account ? `${n} file(s) saved - uploading…` : `${n} file(s) saved in queue - will upload when online and signed in`);
@@ -527,6 +538,7 @@ function buildQuery() {
   const vin = normVin($('#sVin').value), plate = normPlate($('#sPlate').value), so = normSo($('#sSo').value);
   if (vin) { if (vin.length === 17 || !full) parts.push(vin.length === 17 ? `fields/${C.vin} eq '${sq(vin)}'` : `startswith(fields/${C.vin},'${sq(vin)}')`); else contains.push([C.vin, vin]); }
   if (plate) { if (!full) parts.push(`startswith(fields/${C.plate},'${sq(plate)}')`); else contains.push([C.plate, plate]); }
+  const ft = $('#sType').value; if (ft) parts.push(`fields/${C.fileType} eq '${sq(ft)}'`);
   if (so) parts.push(`startswith(fields/${C.serviceOrder},'${sq(so)}')`);
   const from = $('#sFrom').value, to = $('#sTo').value;
   if (from && !to) parts.push(`fields/${C.serviceOrderDateKey} eq '${from}'`);
@@ -543,7 +555,7 @@ async function doSearch(e) {
   st.textContent = 'Searching…'; out.innerHTML = ''; $('#searchBtn').disabled = true;
   try {
     const driveId = await getDriveId(), C = CFG.columns, S = CFG.search;
-    const sel = [C.vin, C.plate, C.serviceOrder, C.serviceOrderDateKey, C.uploadDate].filter(Boolean).join(',');
+    const sel = [C.vin, C.plate, C.serviceOrder, C.serviceOrderDateKey, C.uploadDate, C.fileType].filter(Boolean).join(',');
     let url = `/drives/${driveId}/list/items?$expand=fields($select=${sel}),driveItem($select=id,name,webUrl,size,file)` + (filter ? `&$filter=${encodeURIComponent(filter)}` : '') + `&$top=${S.pageSize}`;
     const rows = []; let scanned = 0, truncated = false;
     const maxScan = S.maxScanItems || 20000;
@@ -572,7 +584,7 @@ function renderResults(rows, more) {
     const g = { vin: f[C.vin] || '', plate: f[C.plate] || '', so: f[C.serviceOrder] || '', date: f[C.serviceOrderDateKey] || '' };
     const k = [g.vin, g.plate, g.so, g.date].join('|');
     if (!groups.has(k)) groups.set(k, { ...g, files: [] });
-    groups.get(k).files.push(r.driveItem);
+    groups.get(k).files.push({ ...r.driveItem, ftype: f[C.fileType] || '' });
   }
   const list = [...groups.values()].sort((a, b) => b.date.localeCompare(a.date) || a.so.localeCompare(b.so));
   $('#searchStatus').textContent = rows.length ? `${rows.length} file(s) in ${list.length} service order group(s)` + (more ? ' - more results exist, refine the search' : '') : 'No files found.';
@@ -580,7 +592,7 @@ function renderResults(rows, more) {
   $('#results').innerHTML = list.map(g =>
     `<div class="group"><h3>${chip('SO', g.so, 'so')}${chip('VIN', g.vin, 'vin')}${chip('Plate', g.plate, 'plate')}${chip('', g.date, 'date')}</h3><ul class="files">` +
     g.files.sort((a, b) => a.name.localeCompare(b.name)).map(d =>
-      `<li><a href="${esc(d.webUrl)}" target="_blank" rel="noopener"><div class="ico">${fileIcon(d.file?.mimeType, d.name)}</div><div class="meta"><b>${esc(d.name)}</b><span>${fmtSize(d.size || 0)}</span></div></a></li>`).join('') +
+      `<li><a href="${esc(d.webUrl)}" target="_blank" rel="noopener"><div class="ico">${fileIcon(d.file?.mimeType, d.name)}</div><div class="meta"><b>${esc(d.name)}</b><span>${d.ftype ? esc(d.ftype) + ' · ' : ''}${fmtSize(d.size || 0)}</span></div></a></li>`).join('') +
     '</ul></div>').join('');
 }
 
@@ -615,6 +627,10 @@ function wire() {
   $('#inCamera').onchange = async e => { await addFiles([...e.target.files], true); e.target.value = ''; };
   $('#inGallery').onchange = async e => { await addFiles([...e.target.files]); e.target.value = ''; };
   $('#inFiles').onchange = async e => { await addFiles([...e.target.files]); e.target.value = ''; };
+  $('#batchType').innerHTML = typeOptions('', '- choose -');
+  $('#sType').innerHTML = typeOptions('', 'Any');
+  $('#batchType').onchange = e => { batchDefault = e.target.value; if (batchDefault) { pending.forEach(p => p.fileType = batchDefault); renderPending(); } };
+  $('#pending').onchange = e => { const s = e.target.closest('.ftype'); if (s) pending[+s.dataset.i].fileType = s.value; };
   $('#pending').onclick = e => { const li = e.target.closest('li'); if (e.target.closest('[data-act=rm]') && li) { const [p] = pending.splice(+li.dataset.i, 1); p.url && URL.revokeObjectURL(p.url); renderPending(); } };
 
   $('#queueList').onclick = async e => {

@@ -32,8 +32,16 @@ Add-Col $c.serviceOrderDate    'Service order date'        'DateTime' 'Format="D
 Add-Col $c.serviceOrderDateKey 'Service order date (key)'  'Text'     'MaxLength="10"'
 Add-Col $c.uploadDate          'Storage date'              'DateTime' 'Format="DateOnly"'
 
+# file type: choice column, values from config.fileTypes.values
+if (-not (Get-PnPField -List $list -Identity $c.fileType -ErrorAction SilentlyContinue)) {
+  $choices = ($cfg.fileTypes.values | ForEach-Object { '<CHOICE>' + [System.Security.SecurityElement]::Escape($_) + '</CHOICE>' }) -join ''
+  $xml = "<Field Type=`"Choice`" Name=`"$($c.fileType)`" StaticName=`"$($c.fileType)`" DisplayName=`"File type`" Format=`"Dropdown`" Indexed=`"TRUE`"><CHOICES>$choices</CHOICES></Field>"
+  Add-PnPFieldFromXml -List $list -FieldXml $xml | Out-Null
+  Write-Host "created: $($c.fileType)"
+} else { Write-Host "exists: $($c.fileType) (new choices must be added in SharePoint column settings)" }
+
 # show the columns in the default view
-foreach ($n in @($c.vin, $c.plate, $c.serviceOrder, $c.serviceOrderDate, $c.uploadDate)) {
+foreach ($n in @($c.vin, $c.plate, $c.serviceOrder, $c.serviceOrderDate, $c.uploadDate, $c.fileType)) {
   try { Add-PnPField -List $list -Field $n | Out-Null } catch { }   # no-op if already in the view
 }
 Write-Host "Done. Grant the Hedin users Contribute (upload) / Read (search only) on the site."

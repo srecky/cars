@@ -31,12 +31,13 @@
     "serviceOrder": "ServiceOrderNo",
     "serviceOrderDate": "ServiceOrderDate",
     "serviceOrderDateKey": "ServiceOrderDateKey",   // text copy yyyy-MM-dd, used for reliable date search
-    "uploadDate": "UploadDate"
+    "uploadDate": "UploadDate",
+    "fileType": "FileType"                          // choice column, values from "fileTypes" below
   },
 
   // ---- Where and how files are stored ----
   // Tokens: {VIN} {Plate} {ServiceOrder} {ServiceOrderDate} {Year} {Month} {UploadDate}
-  //         {CaptureStamp} {Seq} {OriginalName}  (date format yyyy-MM-dd)
+  //         {FileType} {CaptureStamp} {Seq} {OriginalName}  (date format yyyy-MM-dd)
   // Empty values become "UNKNOWN".
   "storage": {
     "folderTemplate": "{VIN}/{ServiceOrder}",
@@ -49,6 +50,15 @@
     // At least one of these must be filled (leave [] to disable)
     "requireAnyOf": ["vin", "plate"],
     "uploadConflictBehavior": "rename"      // rename | replace | fail
+  },
+
+  // ---- What a file is (one type per file; stored in the "fileType" column) ----
+  // After changing "values" re-run provisioning/Provision-Library.ps1 (it adds new choices) or edit the column in SharePoint.
+  "fileTypes": {
+    "values": ["Photo - vehicle", "Photo - damage", "Service order", "Diagnostic report", "Invoice", "Other document"],
+    "required": true,
+    "defaultForImage": "Photo - vehicle",     // preselected for pictures ("" = none)
+    "defaultForOther": "Other document"       // preselected for PDF, docx, ... ("" = none)
   },
 
   // ---- Photos taken by camera / chosen from gallery ----

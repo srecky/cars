@@ -93,6 +93,7 @@
     // Optional: valid district codes (first two letters). When filled, OCR results with other codes are dropped
     // (removes junk such as emblem letters). Empty = no check. e.g. ["BA","KE", ...]
     "plateDistricts": [],
+    "plateMaxFixes": 2,                    // max OCR corrections (0/O ...) allowed in one plate
     "plateMaxGap": 3,                      // max junk characters between the groups (emblem, stickers, EU strip)
     "serviceOrderRegex": "[A-Z0-9][A-Z0-9\\-/]{3,19}"
   },

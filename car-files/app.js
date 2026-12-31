@@ -462,6 +462,25 @@ function candidates(field, text, ocr = true) {
   } else {
     const re = rx(field);
     const vins = candidates('vin', text, ocr);
+    const T = field === 'plate' && ocr ? CFG.fields.plateTemplate : '';
+    if (T) { // positional correction: L = letter, D = digit (OCR mixes 0/O, 1/I, 5/S, 8/B, 2/Z ...)
+      const toL = { 0: 'O', 1: 'I', 5: 'S', 8: 'B', 2: 'Z', 6: 'G' }, toD = { O: 0, Q: 0, D: 0, I: 1, L: 1, S: 5, B: 8, Z: 2, G: 6 };
+      const hits = [];
+      for (const line of up.split(/\r?\n/)) {
+        const t = line.replace(/[^A-Z0-9]/g, '');
+        for (let i = 0; i + T.length <= t.length; i++) {
+          let w = '', fixes = 0, ok = true;
+          for (let j = 0; j < T.length && ok; j++) {
+            const ch = t[i + j], isD = /[0-9]/.test(ch);
+            if (T[j] === 'D') { if (isD) w += ch; else if (ch in toD) { w += toD[ch]; fixes++; } else ok = false; }
+            else { if (!isD) w += ch; else if (ch in toL) { w += toL[ch]; fixes++; } else ok = false; }
+          }
+          if (ok) hits.push([fixes, w]);
+        }
+      }
+      hits.sort((a, b) => a[0] - b[0]).forEach(h => add(h[1]));
+      if (out.size) return [...out].slice(0, 12);
+    }
     for (const line of up.split(/\r?\n/)) for (const m of line.matchAll(new RegExp('(?<![A-Z0-9])' + re.source + '(?![A-Z0-9])', 'g'))) {
       const v = m[0].replace(/\s+/g, ' ').trim();
       // plain words are not plates / order numbers: require a digit; skip parts of a VIN and dates
@@ -489,7 +508,8 @@ async function decodeBarcodeBlob(blob) {
 }
 async function ocrBlob(blob, field, opts = {}) {
   const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-  const k = Math.min(1, CFG.ocr.maxImageDimension / Math.max(bmp.width, bmp.height));
+  // small crops are enlarged (OCR needs ~30+ px character height)
+  const k = opts.line ? Math.min(3, Math.max(1, 1400 / bmp.width)) : Math.min(1, CFG.ocr.maxImageDimension / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
   const g = c.getContext('2d'); g.filter = (opts.invert ? 'grayscale(1) invert(1) contrast(1.4)' : 'grayscale(1) contrast(1.4)'); g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
   const w = await getOcr();
@@ -575,9 +595,16 @@ async function startScan(field) {
     if ('BarcodeDetector' in window) {
       try { const sup = await BarcodeDetector.getSupportedFormats(); const f = CFG.scan.barcodeFormats.map(x => NATIVE_FMT[x]).filter(x => x && sup.includes(x)); if (f.length) native = new BarcodeDetector({ formats: f }); } catch { /* ignore */ }
     }
-    scanState.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    scanState.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false });
     video.srcObject = scanState.stream; await video.play();
-    try { await scanState.stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { /* not supported */ }
+    const track = scanState.stream.getVideoTracks()[0];
+    try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { /* not supported */ }
+    // torch and zoom (Android Chrome) - helpful for windshield VIN plates
+    const caps = track.getCapabilities?.() || {};
+    $('#scanTorch').classList.toggle('hidden', !caps.torch);
+    $('#scanZoom').classList.toggle('hidden', !caps.zoom);
+    if (caps.zoom) { const z = $('#scanZoom'); z.min = caps.zoom.min; z.max = Math.min(caps.zoom.max, 8); z.step = caps.zoom.step || 0.1; z.value = caps.zoom.min; z.oninput = () => track.applyConstraints({ advanced: [{ zoom: +z.value }] }).catch(() => {}); }
+    let torchOn = false; $('#scanTorch').onclick = () => { torchOn = !torchOn; track.applyConstraints({ advanced: [{ torch: torchOn }] }).catch(() => {}); };
     const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
     let frames = 0;
     const found = async texts => { const f = scanState.field; close(); navigator.vibrate?.(60); await resolveValue(f, texts, false); };

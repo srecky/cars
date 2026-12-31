@@ -457,9 +457,15 @@ function candidates(field, text, ocr = true, strict = false) {
   if (field === 'vin') {
     const fix = s => ocr ? s.replace(/O/g, '0').replace(/Q/g, '0').replace(/I/g, '1') : s; // OCR confuses O/Q/I with 0/1
     const re = rx('vin');
-    const scan = s => { for (const m of fix(s).matchAll(re)) add(m[0]); };
-    const toks = up.split(/[^A-Z0-9]+/).filter(Boolean);
-    toks.forEach(t => { if (t.length >= 17) { for (let i = 0; i + 17 <= t.length; i++) scan(t.slice(i, i + 17)); } });
+    const scan = s => { for (const m of fix(s).matchAll(re)) if (!ocr || (m[0].match(/[0-9]/g) || []).length >= 4) add(m[0]); }; // real VINs end in digits: >= 4 digits
+    if (ocr) {
+      // per text line: the VIN must be (nearly) the whole line - at most 2 stray characters before / after; split
+      // groups ("AAJ3030 150S100354") are joined. Windows inside long garbage lines are not VINs.
+      for (const line of up.split(/\r?\n/)) { const t = line.replace(/[^A-Z0-9]/g, ''); for (let i = 0; i <= 2 && i + 17 <= t.length; i++) if (t.length - (i + 17) <= 2) scan(t.slice(i, i + 17)); }
+    } else {
+      const toks = up.split(/[^A-Z0-9]+/).filter(Boolean);
+      toks.forEach(t => { if (t.length >= 17) { for (let i = 0; i + 17 <= t.length; i++) scan(t.slice(i, i + 17)); } });
+    }
   } else {
     const re = rx(field);
     const vins = candidates('vin', text, ocr);
@@ -558,7 +564,7 @@ async function ocrSource(src, sw, sh, field, opts = {}) {
 /* ------------------------------------------- find text lines anywhere in a picture */
 // Plate / VIN can be a small part of a photo or camera frame. We look for rectangles with a dense, evenly spread
 // pattern of vertical edges (characters) with the right width:height ratio, then OCR only those.
-function findTextRegions(bmp, aMin, aMax, maxN = 10) {
+function findTextRegions(bmp, aMin, aMax, maxN = 10, vMargin = 0.3) {
   const sc = Math.min(1, 800 / bmp.width), w = Math.round(bmp.width * sc), h = Math.round(bmp.height * sc);
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, w, h);
@@ -605,11 +611,51 @@ function findTextRegions(bmp, aMin, aMax, maxN = 10) {
     if (b.w > o.w * 1.15) grown.push(b);
   }
   return [...keep, ...grown].map(b => { // back to full resolution + margin
-    const mx = b.w * 0.12, my = b.h * 0.3;
+    const mx = b.w * 0.12, my = b.h * vMargin; // generous margin: cut-off characters ruin OCR
     const x0 = Math.max(0, (b.x - mx) / sc), y0 = Math.max(0, (b.y - my) / sc);
     return { x: x0, y: y0, w: Math.min(bmp.width - x0, (b.w + 2 * mx) / sc), h: Math.min(bmp.height - y0, (b.h + 2 * my) / sc) };
   });
 }
+// Text lines (e.g. VIN) as horizontal bands: rows with many character edges, then the dense horizontal span of each band.
+function findTextBands(bmp, aMin, maxN = 6, vMargins = [1.2, 2.3]) { // the edge-dense rows are thinner than the glyphs: try two margins
+  const sc = Math.min(1, 800 / bmp.width), w = Math.round(bmp.width * sc), h = Math.round(bmp.height * sc);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data, gray = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) gray[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+  const m = new Float32Array(w * h); let sum = 0, sum2 = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x, v = Math.abs(gray[i + 1] - gray[i - 1]) + 0.5 * Math.abs(gray[i + w] - gray[i - w]); m[i] = v; sum += v; sum2 += v * v; }
+  const n = w * h, T = Math.max(30, sum / n + 0.8 * Math.sqrt(Math.max(0, sum2 / n - (sum / n) ** 2)));
+  const rs = new Float32Array(h); for (let y = 0; y < h; y++) { let k = 0; for (let x = 0; x < w; x++) if (m[y * w + x] > T) k++; rs[y] = k / w; }
+  const sm = new Float32Array(h); for (let y = 0; y < h; y++) { let t = 0, c2 = 0; for (let d = -2; d <= 2; d++) if (y + d >= 0 && y + d < h) { t += rs[y + d]; c2++; } sm[y] = t / c2; }
+  let rsum = 0, rsum2 = 0; for (let y = 0; y < h; y++) { rsum += sm[y]; rsum2 += sm[y] * sm[y]; }
+  const rmean = rsum / h, thr = Math.max(0.04, rmean + 0.5 * Math.sqrt(Math.max(0, rsum2 / h - rmean * rmean)));
+  const bands = []; let y = 0;
+  while (y < h) {
+    if (sm[y] < thr) { y++; continue; }
+    let y1 = y; while (y1 + 1 < h && (sm[y1 + 1] >= thr || (y1 + 3 < h && sm[y1 + 3] >= thr))) y1++;
+    const bh = y1 - y + 1;
+    if (bh >= 8 && bh <= 130) {
+      const cs = new Float32Array(w); for (let x = 0; x < w; x++) { let k = 0; for (let yy = y; yy <= y1; yy++) if (m[yy * w + x] > T) k++; cs[x] = k / bh; }
+      // dense span: columns with edges, bridging gaps up to ~1.5 band heights
+      const dense = cs.map(v => v >= 0.12); let best = null, x = 0;
+      while (x < w) {
+        if (!dense[x]) { x++; continue; }
+        let x1 = x, gap = 0; for (let xx = x; xx < w; xx++) { if (dense[xx]) { x1 = xx; gap = 0; } else if (++gap > bh * 1.5) break; }
+        if (!best || x1 - x > best.x1 - best.x0) best = { x0: x, x1 };
+        x = x1 + 1;
+      }
+      if (best && (best.x1 - best.x0 + 1) / bh >= aMin) bands.push({ x: best.x0, y, w: best.x1 - best.x0 + 1, h: bh, s: (best.x1 - best.x0) * bh });
+    }
+    y = y1 + 1;
+  }
+  bands.sort((a, b) => b.s - a.s);
+  return bands.slice(0, maxN).flatMap(b => vMargins.map(vm => {
+    const mx = b.w * 0.05 + 4, my = b.h * vm, x0 = Math.max(0, (b.x - mx) / sc), y0 = Math.max(0, (b.y - my) / sc);
+    return { x: x0, y: y0, w: Math.min(bmp.width - x0, (b.w + 2 * mx) / sc), h: Math.min(bmp.height - y0, (b.h + 2 * my) / sc) };
+  }));
+}
+
 // Plates are bright, low-saturation rectangles (white background) with dark characters. Find such blobs
 // (excludes the blue EU strip), measure their tilt and return them for OCR.
 function findPlateRects(bmp) {
@@ -728,6 +774,64 @@ function cropRect(bmp, r, levelled) {
   return c;
 }
 
+// ISO 3779 check digit (mandatory in North America only): a pass is strong evidence for a correct OCR reading
+function vinCheckOk(v) {
+  if (v.length !== 17) return false;
+  const val = { A: 1, B: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8, J: 1, K: 2, L: 3, M: 4, N: 5, P: 7, R: 9, S: 2, T: 3, U: 4, V: 5, W: 6, X: 7, Y: 8, Z: 9 };
+  const wt = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2]; let sum = 0;
+  for (let i = 0; i < 17; i++) { const ch = v[i], n = /[0-9]/.test(ch) ? +ch : val[ch]; if (n === undefined) return false; sum += n * wt[i]; }
+  const r = sum % 11; return v[8] === (r === 10 ? 'X' : String(r));
+}
+// quick passes used by the live auto-scan: value -> cost (lower = more trustworthy)
+async function plateCandidatesFromBitmap(bmp) {
+  const res = new Map();
+  for (const r of findPlateRects(bmp).slice(0, 2)) {
+    for (const lv of ['warp', true]) {
+      if (lv !== 'warp' && res.size) break; // perspective-corrected reading is enough; levelled crop only as fallback
+      const cv = lv === 'warp' ? warpQuad(bmp, r.quad, 1200) : cropRect(bmp, r, lv); if (!cv) continue;
+      for (const bin of [true, false]) {
+        const text = await ocrSource(cv, cv.width, cv.height, 'plate', { line: true, bin });
+        let cs = candidates('plate', text, true, true); const costs = candidates.costs;
+        cs = cs.filter(v => !cs.some(x => x !== v && x.includes(v)));
+        cs.forEach(v => { const c = (costs.get(v) ?? 0) - 0.3; if (!(res.get(v) <= c)) res.set(v, c); });
+      }
+    }
+  }
+  if (!res.size) { // no plate-shaped blob (e.g. coloured / dirty plate): generic text-line regions
+    let n = 0;
+    for (const r of findTextRegions(bmp, 2.2, 6.5, 5)) {
+      const cv = document.createElement('canvas'); cv.width = Math.round(r.w); cv.height = Math.round(r.h);
+      cv.getContext('2d').drawImage(bmp, r.x, r.y, r.w, r.h, 0, 0, cv.width, cv.height);
+      const text = await ocrSource(cv, cv.width, cv.height, 'plate', { line: true });
+      let cs = candidates('plate', text, true, true); const costs = candidates.costs;
+      cs = cs.filter(v => !cs.some(x => x !== v && x.includes(v)));
+      cs.forEach(v => { const c = (costs.get(v) ?? 0) + 0.3; if (!(res.get(v) <= c)) res.set(v, c); });
+      if (++n >= 5) break;
+    }
+  }
+  return res;
+}
+async function vinCandidatesFromBitmap(bmp) {
+  const res = new Map();
+  let i = 0;
+  for (const r of [...findTextBands(bmp, 5, 3), ...findTextRegions(bmp, 5, 16, 3, 0.6)]) {
+    const cv = document.createElement('canvas'); cv.width = Math.round(r.w); cv.height = Math.round(r.h);
+    cv.getContext('2d').drawImage(bmp, r.x, r.y, r.w, r.h, 0, 0, cv.width, cv.height);
+    for (const invert of ++i <= 3 ? [false, true] : [false]) {
+      const text = await ocrSource(cv, cv.width, cv.height, 'vin', { line: true, invert });
+      console.debug('region auto-vin', i, Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h), JSON.stringify(text));
+      const cs = candidates('vin', text, true, true);
+      cs.forEach(v => { const c = vinCheckOk(v) ? -0.5 : 0; if (!(res.get(v) <= c)) res.set(v, c); });
+      if (cs.length) break;
+    }
+  }
+  if (!res.size) { // nothing in the located lines: read the whole frame once (small cost penalty)
+    const full = await ocrSource(bmp, bmp.width, bmp.height, 'vin', {});
+    candidates('vin', full, true, true).forEach(v => res.set(v, (vinCheckOk(v) ? -0.5 : 0) + 0.3));
+  }
+  return res;
+}
+
 async function locateAndRead(field, blob) {
   const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
   try {
@@ -750,7 +854,7 @@ async function locateAndRead(field, blob) {
         }
       }
     }
-    const regs = findTextRegions(bmp, aMin, aMax);
+    const regs = field === 'vin' ? [...findTextBands(bmp, 5, 4), ...findTextRegions(bmp, aMin, aMax, 12, 0.6)] : findTextRegions(bmp, aMin, aMax, 10, 0.3);
     for (const r of regs) {
       toast(`Looking for ${LABEL[field]}… ${++i}/${regs.length}`, 60000);
       const c = document.createElement('canvas'); c.width = Math.round(r.w); c.height = Math.round(r.h);
@@ -827,6 +931,7 @@ async function resolveValue(field, texts, fromOcr, strict = false) {
 }
 
 async function handleImageForField(field, blob, opts = {}) {
+  if (field === 'auto') { for (const f of ['vin', 'plate']) await handleImageForField(f, blob, opts); return; }
   try {
     toast('Reading picture…', 60000);
     let texts = [];
@@ -850,8 +955,8 @@ const NATIVE_FMT = { QRCode: 'qr_code', Code128: 'code_128', Code39: 'code_39', 
 async function startScan(field) {
   const ov = $('#scanner'), video = $('#scanVideo'), msg = $('#scanMsg');
   $('.scanframe').classList.add('hidden');
-  ov.classList.remove('hidden'); msg.textContent = 'Point the camera at the barcode / QR code';
-  scanState = { field, stop: false, stream: null, video };
+  ov.classList.remove('hidden'); msg.textContent = 'Point the camera at the vehicle';
+  scanState = { field, stop: false, stream: null, video, paused: false };
   const close = () => {
     scanState.stop = true; scanState.stream?.getTracks().forEach(t => t.stop()); video.srcObject = null; ov.classList.add('hidden');
   };
@@ -876,12 +981,51 @@ async function startScan(field) {
     let torchOn = false; $('#scanTorch').onclick = () => { torchOn = !torchOn; track.applyConstraints({ advanced: [{ torch: torchOn }] }).catch(() => {}); };
     const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
     let frames = 0;
-    const found = async texts => { const f = scanState.field; close(); navigator.vibrate?.(60); await resolveValue(f, texts, false); };
+    const want = field === 'auto' ? ['vin', 'plate'] : (field === 'vin' || field === 'plate') ? [field] : [];
+    const done = {}, agg = { vin: new Map(), plate: new Map() }, asked = {};
+    let rounds = 0, busy = false;
+    const label = () => want.length ? 'Looking for ' + want.map(f => `${LABEL[f]} ${done[f] ? '✓ ' + F[f]().value : '…'}`).join(' · ') : 'Scanning for a code…';
+    const finishIfDone = () => { if (want.length && want.every(f => done[f])) close(); };
+    const found = async texts => {
+      if (field === 'auto') { // route a barcode to the VIN field; keep scanning for the plate
+        const vc = texts.flatMap(t => candidates('vin', t, false));
+        if (vc.length && !done.vin) { done.vin = true; setField('vin', vc[0], 'VIN from barcode'); navigator.vibrate?.(60); finishIfDone(); }
+        return;
+      }
+      const f = scanState.field; close(); navigator.vibrate?.(60); await resolveValue(f, texts, false);
+    };
+    // automatic text reading (no button): plate / VIN found in the live picture, filled when the same value is read twice
+    const round = async () => {
+      if (busy || scanState?.stop || scanState?.paused || !video.videoWidth || !want.length || CFG.scan.autoText === false) return;
+      busy = true; rounds++;
+      try {
+        const bmp = await createImageBitmap(video);
+        for (const f of want) {
+          if (done[f] || scanState.stop) continue;
+          const res = f === 'plate' ? await plateCandidatesFromBitmap(bmp) : await vinCandidatesFromBitmap(bmp);
+          for (const [v, c] of res) { const a = agg[f].get(v) || { cost: c, hits: 0 }; a.hits++; a.cost = Math.min(a.cost, c); agg[f].set(v, a); }
+          const ranked = [...agg[f].entries()].map(([v, a]) => ({ v, a, rk: a.cost - 0.4 * Math.min(a.hits, 4) })).sort((x, y) => x.rk - y.rk);
+          if (!ranked.length) continue;
+          const b = ranked[0], second = ranked[1];
+          const stable = (b.a.hits >= 2 || (f === 'vin' && vinCheckOk(b.v))) && (!second || second.rk - b.rk >= 0.5);
+          if (stable) { done[f] = true; setField(f, b.v, `${LABEL[f]} recognised automatically - please check`); navigator.vibrate?.(60); }
+          else if (!asked[f] && rounds >= 3 && (b.a.hits >= 2 || rounds >= 5)) { // several plausible readings: let the user pick
+            asked[f] = true; scanState.paused = true;
+            const v = await chooser(`Choose ${LABEL[f]}`, ranked.slice(0, 6).map(x => x.v));
+            scanState.paused = false; if (v) { done[f] = true; setField(f, v); }
+          }
+        }
+        bmp.close?.(); finishIfDone();
+        if (field === 'auto' && Object.values(done).some(Boolean) && !scanState.closeTimer) scanState.closeTimer = setTimeout(() => { if (!scanState?.stop) close(); }, 8000); // one of them found, the other not in view: stop after a while
+      } catch (e) { console.warn('auto', e); } finally { busy = false; }
+    };
+    const autoLoop = async () => { if (scanState?.stop) return; await round(); setTimeout(autoLoop, 300); };
+    autoLoop();
     const tick = async () => {
       if (scanState?.stop) return;
-      if (video.videoWidth) {
+      if (video.videoWidth && !scanState.paused) {
         frames++;
-        msg.textContent = `Scanning… (${video.videoWidth}×${video.videoHeight}, ${frames}). Barcodes are read anywhere in the view. Plate / VIN text: press 🔤 Find text.`;
+        msg.textContent = `${label()}  (${video.videoWidth}×${video.videoHeight}, ${frames})`;
         try {
           let texts = [];
           if (native) texts = (await native.detect(video)).map(x => x.rawValue).filter(Boolean);
@@ -890,7 +1034,7 @@ async function startScan(field) {
             g.drawImage(video, 0, 0, c.width, c.height);
             texts = (await Z.readBarcodes(g.getImageData(0, 0, c.width, c.height), { formats: CFG.scan.barcodeFormats, tryHarder: true, maxNumberOfSymbols: 3 })).map(x => x.text).filter(Boolean);
           }
-          if (texts.length && !scanState.stop) { await found(texts); return; }
+          if (texts.length && !scanState.stop) { await found(texts); if (field !== 'auto') return; }
         } catch (e) { console.warn(e); }
       }
       setTimeout(tick, CFG.scan.scanIntervalMs || 250);
@@ -1008,6 +1152,7 @@ function wire() {
   $('#vin').oninput = e => { const p = e.target.selectionStart; e.target.value = normVin(e.target.value); vinHint(); };
   $('#plate').oninput = e => { e.target.value = e.target.value.toUpperCase(); };
   $('#serviceOrder').oninput = e => { e.target.value = e.target.value.toUpperCase(); };
+  $('#autoScanBtn').onclick = () => startScan('auto');
   $$('.scanbtn').forEach(b => b.onclick = () => startScan(b.dataset.field));
   $('#scanCancel').onclick = () => { scanState?.close(); scanState = null; };
   $('#scanSnap').onclick = snapText;
@@ -1074,4 +1219,4 @@ async function main() {
   if (CFG.offline.autoUploadOnStart) processQueue();
 }
 main();
-window.CarFilesDebug = { findPlateRects, warpQuad, cropRect }; // test hook
+window.CarFilesDebug = { findPlateRects, warpQuad, cropRect, ocrSource, findTextRegions, getOcr }; // test hook

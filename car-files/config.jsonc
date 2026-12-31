@@ -104,6 +104,7 @@
   // ---- Barcode / QR scanning and OCR ----
   "scan": {
     "barcodeFormats": ["QRCode", "Code128", "Code39", "Code93", "DataMatrix", "EAN13", "EAN8", "ITF", "PDF417", "Aztec"],
+    "autoText": true,                 // read plate / VIN text from the live picture automatically (no button)
     "scanIntervalMs": 250
   },
   "ocr": {

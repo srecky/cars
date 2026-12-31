@@ -1,0 +1,653 @@
+/* Car Files - PWA: capture, scan/OCR, offline queue, SharePoint (Microsoft Graph) upload and search */
+'use strict';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const abs = rel => new URL(rel, new URL('./', location.href)).href;
+const GRAPH = 'https://graph.microsoft.com/v1.0';
+
+let CFG = null;
+let msalApp = null;
+let account = null;
+
+/* ------------------------------------------------------------------ config */
+function stripJsonComments(t) {
+  let o = '', inS = false, esc = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (inS) { o += c; if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inS = false; continue; }
+    if (c === '"') { inS = true; o += c; continue; }
+    if (c === '/' && t[i + 1] === '/') { while (i < t.length && t[i] !== '\n') i++; o += '\n'; continue; }
+    o += c;
+  }
+  return o;
+}
+async function loadConfig() {
+  const res = await fetch('config.jsonc', { cache: 'no-cache' });
+  if (!res.ok) throw new Error('config.jsonc: HTTP ' + res.status);
+  return JSON.parse(stripJsonComments(await res.text()));
+}
+const configured = () => CFG && CFG.azure.clientId && !/^0+(-0+)*$/.test(CFG.azure.clientId);
+
+/* ----------------------------------------------------------------- helpers */
+const ymd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const stamp = (d = new Date()) => ymd(d).replace(/-/g, '') + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0') + String(d.getSeconds()).padStart(2, '0');
+const fmtDate = s => { if (!s) return ''; const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(CFG?.ui?.locale || undefined); };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const normVin = v => (v || '').toUpperCase().replace(/\s+/g, '');
+const normPlate = v => { v = (v || '').toUpperCase().trim(); return CFG.fields.normalizePlate ? v.replace(/[\s-]+/g, '') : v; };
+const normSo = v => (v || '').toUpperCase().trim();
+const isNetErr = e => e && (e.name === 'TypeError' || e.isNetwork);
+
+function toast(msg, ms = 3500) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add('hidden'), ms);
+}
+const hideToast = () => $('#toast').classList.add('hidden');
+function banner(msg) { const b = $('#banner'); b.textContent = msg || ''; b.classList.toggle('hidden', !msg); }
+
+// SharePoint-safe path segment
+function safe(v, max = 80) {
+  v = String(v ?? '').replace(/[\u0000-\u001f"*:<>?/\\|#%~&{}]/g, '-').replace(/\s+/g, ' ').replace(/-{2,}/g, '-').trim();
+  v = v.replace(/^[.\s-]+|[.\s-]+$/g, '');
+  return v.slice(0, max);
+}
+function fillTemplate(tpl, vars) {
+  return tpl.replace(/\{(\w+)\}/g, (_, k) => { const v = safe(vars[k]); return v || 'UNKNOWN'; });
+}
+function extOf(name) { const m = /\.([A-Za-z0-9]{1,8})$/.exec(name || ''); return m ? '.' + m[1].toLowerCase() : ''; }
+function fileIcon(type, name) {
+  if (type?.startsWith('image/')) return '🖼';
+  if (type === 'application/pdf' || /\.pdf$/i.test(name)) return '📕';
+  if (/\.docx?$/i.test(name)) return '📘';
+  if (/\.xlsx?$|\.csv$/i.test(name)) return '📗';
+  return '📄';
+}
+
+/* --------------------------------------------------------------- IndexedDB */
+const DB = {
+  db: null,
+  open() {
+    return this.db ? Promise.resolve(this.db) : new Promise((res, rej) => {
+      const r = indexedDB.open('carfiles', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('queue', { keyPath: 'id', autoIncrement: true });
+      r.onsuccess = () => { this.db = r.result; res(this.db); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  async tx(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('queue', mode); const st = t.objectStore('queue');
+      const rq = fn(st); t.oncomplete = () => res(rq?.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+    });
+  },
+  add(item) { return this.tx('readwrite', s => s.add(item)); },
+  put(item) { return this.tx('readwrite', s => s.put(item)); },
+  del(id) { return this.tx('readwrite', s => s.delete(id)); },
+  all() { return this.tx('readonly', s => s.getAll()); }
+};
+
+/* -------------------------------------------------------------------- auth */
+async function initAuth() {
+  if (!configured()) { banner('Not configured: set azure.clientId / tenantId and the SharePoint site in config.jsonc.'); return; }
+  if (!window.msal) return;
+  msalApp = new msal.PublicClientApplication({
+    auth: {
+      clientId: CFG.azure.clientId,
+      authority: 'https://login.microsoftonline.com/' + CFG.azure.tenantId,
+      redirectUri: abs(CFG.azure.redirectPage),
+      postLogoutRedirectUri: abs('index.html'),
+      navigateToLoginRequestUrl: true
+    },
+    cache: { cacheLocation: 'localStorage' }
+  });
+  await msalApp.initialize();
+  try { await msalApp.handleRedirectPromise(); } catch (e) { banner('Sign-in failed: ' + (e.errorMessage || e.message)); }
+  const accs = msalApp.getAllAccounts();
+  if (accs.length) { account = accs[0]; msalApp.setActiveAccount(account); }
+  renderAuth();
+}
+function renderAuth() {
+  const b = $('#authBtn');
+  b.textContent = account ? 'Sign out' : 'Sign in';
+  b.title = account ? account.username : '';
+  b.classList.toggle('hidden', !msalApp);
+}
+async function signIn() {
+  if (!navigator.onLine) return toast('You are offline. Sign in when connected.');
+  await msalApp.loginRedirect({ scopes: CFG.azure.scopes });
+}
+async function signOut() { await msalApp.logoutRedirect({ account }); }
+
+class AuthError extends Error { constructor(m) { super(m || 'Sign in required'); this.isAuth = true; } }
+async function getToken() {
+  if (!msalApp || !account) throw new AuthError();
+  try {
+    const r = await msalApp.acquireTokenSilent({ scopes: CFG.azure.scopes, account });
+    return r.accessToken;
+  } catch (e) {
+    if (!navigator.onLine || /network|timed_out|failed to fetch/i.test((e.errorCode || '') + (e.message || ''))) { e.isNetwork = true; throw e; }
+    throw new AuthError(e.errorMessage || e.message);
+  }
+}
+
+/* ------------------------------------------------------------------- graph */
+async function graph(path, opts = {}, retry = 3) {
+  const token = await getToken();
+  const url = path.startsWith('http') ? path : GRAPH + path;
+  const res = await fetch(url, { ...opts, headers: { Authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
+  if ((res.status === 429 || res.status === 503 || res.status === 504) && retry > 0) {
+    await sleep((Number(res.headers.get('Retry-After')) || 2) * 1000);
+    return graph(path, opts, retry - 1);
+  }
+  if (res.status === 401) throw new AuthError();
+  if (!res.ok) {
+    let msg = ''; try { msg = (await res.json()).error?.message; } catch { /* ignore */ }
+    const e = new Error(`SharePoint ${res.status}${msg ? ': ' + msg : ''}`); e.status = res.status; throw e;
+  }
+  return res.status === 204 ? null : res.json();
+}
+const encPath = p => p.split('/').map(encodeURIComponent).join('/');
+
+async function getDriveId() {
+  const sp = CFG.sharepoint;
+  const key = 'cf_drive:' + sp.hostname + sp.sitePath + '|' + sp.libraryName;
+  const cached = localStorage.getItem(key);
+  if (cached) return cached;
+  const site = await graph(`/sites/${sp.hostname}:${sp.sitePath}?$select=id`);
+  const drives = await graph(`/sites/${site.id}/drives?$select=id,name`);
+  const d = drives.value.find(x => x.name.toLowerCase() === sp.libraryName.toLowerCase());
+  if (!d) throw new Error(`Document library "${sp.libraryName}" not found on ${sp.sitePath}. Available: ${drives.value.map(x => x.name).join(', ')}`);
+  localStorage.setItem(key, d.id);
+  return d.id;
+}
+
+/* ------------------------------------------------------------- upload queue */
+function targetPath(it, uploadDate) {
+  const m = it.meta, S = CFG.storage;
+  const vars = {
+    VIN: m.vin, Plate: m.plate, ServiceOrder: m.serviceOrder, ServiceOrderDate: m.serviceOrderDate,
+    Year: (m.serviceOrderDate || '').slice(0, 4), Month: (m.serviceOrderDate || '').slice(0, 7),
+    UploadDate: uploadDate, CaptureStamp: it.stamp, Seq: String(it.seq).padStart(2, '0'),
+    OriginalName: it.name.replace(/\.[^.]+$/, '')
+  };
+  const folders = S.folderTemplate.split('/').filter(Boolean).map(seg => fillTemplate(seg, vars));
+  const root = (CFG.sharepoint.rootFolder || '').split('/').filter(Boolean).map(s => safe(s));
+  const file = fillTemplate(S.fileNameTemplate, vars).slice(0, 150) + extOf(it.name);
+  return [...root, ...folders, file].join('/');
+}
+
+async function putFile(driveId, path, it) {
+  const cb = CFG.storage.uploadConflictBehavior || 'rename';
+  const size = it.blob.size;
+  if (size <= 4 * 1024 * 1024) {
+    return graph(`/drives/${driveId}/root:/${encPath(path)}:/content?@microsoft.graph.conflictBehavior=${cb}`,
+      { method: 'PUT', headers: { 'Content-Type': it.type || 'application/octet-stream' }, body: it.blob });
+  }
+  const sess = await graph(`/drives/${driveId}/root:/${encPath(path)}:/createUploadSession`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': cb } })
+  });
+  const chunk = Math.max(1, Math.round(CFG.offline.uploadChunkSizeKB / 320)) * 320 * 1024;
+  for (let s = 0; s < size; s += chunk) {
+    const e = Math.min(s + chunk, size);
+    const res = await fetch(sess.uploadUrl, { method: 'PUT', headers: { 'Content-Range': `bytes ${s}-${e - 1}/${size}` }, body: it.blob.slice(s, e) });
+    if (res.status === 200 || res.status === 201) return res.json();
+    if (res.status !== 202) { const err = new Error('Upload failed: HTTP ' + res.status); err.status = res.status; throw err; }
+  }
+  throw new Error('Upload session ended without result');
+}
+
+async function setFields(driveId, itemId, it, uploadDate) {
+  const C = CFG.columns, m = it.meta, f = {};
+  const put = (col, v) => { if (col && v) f[col] = v; };
+  put(C.vin, m.vin); put(C.plate, m.plate); put(C.serviceOrder, m.serviceOrder);
+  put(C.serviceOrderDateKey, m.serviceOrderDate);
+  if (m.serviceOrderDate) put(C.serviceOrderDate, m.serviceOrderDate + 'T12:00:00Z');
+  put(C.uploadDate, uploadDate + 'T12:00:00Z');
+  for (let i = 0; i < 6; i++) { // list item may need a moment after upload
+    try { return await graph(`/drives/${driveId}/items/${itemId}/listItem/fields`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(f) }); }
+    catch (e) { if (e.status === 404 && i < 5) { await sleep(1500); continue; } throw e; }
+  }
+}
+
+let uploading = false, retryTimer = null;
+async function processQueue() {
+  if (uploading) return;
+  if (!navigator.onLine) return;
+  if (!account) { const n = (await DB.all()).length; if (n) banner('Sign in to upload ' + n + ' queued file(s).'); return; }
+  uploading = true; banner('');
+  let stop = false, done = 0;
+  try {
+    const items = (await DB.all()).sort((a, b) => a.id - b.id);
+    for (const it of items) {
+      if (stop) break;
+      if (it.status === 'error' && !it.retry) continue;
+      it.status = 'uploading'; it.error = ''; it.retry = false; await DB.put(it); await renderQueue();
+      try {
+        const driveId = await getDriveId();
+        const uploadDate = CFG.storage.uploadDateSource === 'capture' ? it.captureDate : ymd();
+        if (!it.driveItemId) {
+          const di = await putFile(driveId, targetPath(it, uploadDate), it);
+          it.driveItemId = di.id; it.remoteName = di.name; await DB.put(it);
+        }
+        await setFields(driveId, it.driveItemId, it, uploadDate);
+        await DB.del(it.id); done++;
+      } catch (e) {
+        if (e.isAuth) { it.status = 'pending'; await DB.put(it); account = null; renderAuth(); banner('Session expired - sign in again to continue uploading. Your files are safe in the queue.'); stop = true; }
+        else if (isNetErr(e)) { it.status = 'pending'; await DB.put(it); stop = true; scheduleRetry(); }
+        else { it.status = 'error'; it.error = e.message; await DB.put(it); }
+      }
+      await renderQueue();
+    }
+  } finally { uploading = false; }
+  if (done) toast(`${done} file(s) uploaded to SharePoint`);
+  await renderQueue();
+}
+function scheduleRetry() {
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(processQueue, (CFG.offline.retryDelaySeconds || 30) * 1000);
+}
+
+async function renderQueue() {
+  const items = (await DB.all()).sort((a, b) => a.id - b.id);
+  const cnt = $('#queueCount'); cnt.textContent = items.length; cnt.classList.toggle('hidden', !items.length);
+  $('#queueEmpty').classList.toggle('hidden', !!items.length);
+  $('#queueInfo').textContent = items.length ? `${items.length} file(s)` : '';
+  const ul = $('#queueList');
+  ul.innerHTML = items.map(it => {
+    const m = it.meta, label = [m.vin, m.plate, m.serviceOrder, fmtDate(m.serviceOrderDate)].filter(Boolean).join(' · ');
+    const st = it.status === 'error' ? `<span class="st-error">Error: ${esc(it.error)}</span>` : it.status === 'uploading' ? '<span class="st-uploading">Uploading…</span>' : '<span>Waiting for upload</span>';
+    return `<li data-id="${it.id}"><div class="ico">${fileIcon(it.type, it.name)}</div><div class="meta"><b>${esc(it.name)}</b><span>${esc(label)} · ${fmtSize(it.blob.size)}</span><br>${st}</div>` +
+      `${it.status === 'error' ? '<button data-act="retry">↻</button>' : ''}<button data-act="del" title="Remove">🗑</button></li>`;
+  }).join('');
+}
+
+/* --------------------------------------------------------- pending (form) */
+let pending = []; // {blob,name,type,url}
+
+async function maybeResize(file) {
+  const I = CFG.images;
+  if (!I.resize || !/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type || '') && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)) return file;
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const k = Math.min(1, I.maxDimension / Math.max(bmp.width, bmp.height));
+    if (k === 1 && /jpe?g/i.test(file.type)) { bmp.close?.(); return file; }
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', I.jpegQuality));
+    if (!blob) return file;
+    const f = new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+    return f;
+  } catch { return file; } // e.g. HEIC not decodable: keep original
+}
+async function addFiles(list, cameraShot = false) {
+  const max = CFG.files.maxFileSizeMB * 1048576;
+  for (let f of list) {
+    if (f.size > max) { toast(`${f.name}: larger than ${CFG.files.maxFileSizeMB} MB`); continue; }
+    f = await maybeResize(f);
+    let name = f.name || 'file';
+    if (cameraShot && (!f.name || /^image\.(jpe?g|png)$/i.test(f.name))) name = 'photo' + (extOf(f.name) || '.jpg');
+    pending.push({ blob: f, name, type: f.type || 'application/octet-stream', url: f.type.startsWith('image/') ? URL.createObjectURL(f) : null });
+  }
+  renderPending();
+}
+function renderPending() {
+  $('#pendingEmpty').classList.toggle('hidden', !!pending.length);
+  $('#pending').innerHTML = pending.map((p, i) =>
+    `<li data-i="${i}">${p.url ? `<img src="${p.url}" alt="">` : `<div class="ico">${fileIcon(p.type, p.name)}</div>`}<div class="meta"><b>${esc(p.name)}</b><span>${fmtSize(p.blob.size)}</span></div><button type="button" data-act="rm">✕</button></li>`).join('');
+}
+
+const F = { vin: () => $('#vin'), plate: () => $('#plate'), serviceOrder: () => $('#serviceOrder'), serviceOrderDate: () => $('#serviceOrderDate') };
+const LABEL = { vin: 'VIN', plate: 'Car plate', serviceOrder: 'Service order number', serviceOrderDate: 'Service order date' };
+function formMeta() {
+  return { vin: normVin(F.vin().value), plate: normPlate(F.plate().value), serviceOrder: normSo(F.serviceOrder().value), serviceOrderDate: F.serviceOrderDate().value };
+}
+function validate(m) {
+  const S = CFG.storage;
+  for (const k of S.requiredFields || []) if (!m[k]) return `${LABEL[k]} is required.`;
+  if ((S.requireAnyOf || []).length && !S.requireAnyOf.some(k => m[k])) return 'Fill at least one of: ' + S.requireAnyOf.map(k => LABEL[k]).join(', ') + '.';
+  if (!pending.length) return 'Add at least one file.';
+  return '';
+}
+function vinHint() {
+  const v = normVin(F.vin().value), h = $('#vinHint');
+  if (!v) { h.textContent = ''; return; }
+  const ok = new RegExp('^(?:' + CFG.fields.vinRegex + ')$').test(v);
+  h.textContent = ok ? '' : `Check the VIN (${v.length} characters; expected format ${CFG.fields.vinRegex})`;
+  h.classList.toggle('warn', !ok);
+}
+function resetForm() {
+  $('#form').reset(); pending.forEach(p => p.url && URL.revokeObjectURL(p.url)); pending = []; renderPending(); vinHint();
+  $('#uploadDateView').value = fmtDate(ymd());
+}
+async function onSave(e) {
+  e.preventDefault();
+  const m = formMeta(), err = validate(m), box = $('#formError');
+  box.textContent = err; box.classList.toggle('hidden', !err);
+  if (err) return;
+  const now = new Date(), st = stamp(now), cd = ymd(now);
+  $('#saveBtn').disabled = true;
+  try {
+    let seq = 1;
+    for (const p of pending) {
+      await DB.add({ createdAt: now.getTime(), captureDate: cd, stamp: st, seq: seq++, meta: m, name: p.name, type: p.type, blob: p.blob, status: 'pending' });
+    }
+    const n = pending.length; resetForm(); await renderQueue();
+    toast(navigator.onLine && account ? `${n} file(s) saved - uploading…` : `${n} file(s) saved in queue - will upload when online and signed in`);
+    processQueue();
+  } catch (ex) { box.textContent = 'Could not save locally: ' + ex.message; box.classList.remove('hidden'); }
+  finally { $('#saveBtn').disabled = false; }
+}
+
+/* -------------------------------------------------------- script loading */
+const loaded = {};
+function loadScript(src) {
+  return loaded[src] ||= new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => { delete loaded[src]; rej(new Error('Cannot load ' + src + ' (open the app once while online)')); };
+    document.head.appendChild(s);
+  });
+}
+let zxReady = false;
+async function zx() {
+  await loadScript('vendor/zxing/zxing-reader.js');
+  if (!zxReady) {
+    ZXingWASM.prepareZXingModule({ overrides: { locateFile: (p, prefix) => p.endsWith('.wasm') ? abs('vendor/zxing/zxing_reader.wasm') : prefix + p }, fireImmediately: true });
+    zxReady = true;
+  }
+  return ZXingWASM;
+}
+let ocrWorker = null;
+async function getOcr() {
+  if (ocrWorker) return ocrWorker;
+  await loadScript('vendor/tesseract/tesseract.min.js');
+  ocrWorker = await Tesseract.createWorker('eng', 1, {
+    workerPath: abs('vendor/tesseract/worker.min.js'), corePath: abs('vendor/tesseract/'), langPath: abs('vendor/tesseract/'), gzip: true
+  });
+  return ocrWorker;
+}
+
+/* --------------------------------------------------- recognition helpers */
+function rx(field, flags = 'g') { return new RegExp('(?:' + ({ vin: CFG.fields.vinRegex, plate: CFG.fields.plateRegex, serviceOrder: CFG.fields.serviceOrderRegex })[field] + ')', flags); }
+
+function candidates(field, text) {
+  const up = (text || '').toUpperCase();
+  const out = new Set();
+  const add = v => { v = v.trim(); if (v) out.add(v); };
+  if (field === 'vin') {
+    const fix = s => s.replace(/O/g, '0').replace(/Q/g, '0').replace(/I/g, '1');
+    const re = rx('vin');
+    const scan = s => { for (const m of fix(s).matchAll(re)) add(m[0]); };
+    const toks = up.split(/[^A-Z0-9]+/).filter(Boolean);
+    toks.forEach(t => { if (t.length >= 17) { for (let i = 0; i + 17 <= t.length; i++) scan(t.slice(i, i + 17)); } });
+  } else {
+    const re = rx(field);
+    const vins = candidates('vin', text);
+    for (const line of up.split(/\r?\n/)) for (const m of line.matchAll(new RegExp('(?<![A-Z0-9])' + re.source + '(?![A-Z0-9])', 'g'))) {
+      const v = m[0].replace(/\s+/g, ' ').trim();
+      // plain words are not plates / order numbers: require a digit; skip parts of a VIN and dates
+      if (!/\d/.test(v) || vins.some(x => x.includes(v.replace(/ /g, ''))) || /^\d{1,2}[./]\d{1,2}[./]\d{4}$|^\d{4}-\d{2}-\d{2}$/.test(v)) continue;
+      add(v);
+    }
+    if (field === 'plate') { const rank = v => (/\d/.test(v) && /[A-Z]/.test(v)) ? 0 : 1; return [...out].sort((a, b) => rank(a) - rank(b)).slice(0, 12); }
+  }
+  return [...out].slice(0, 12);
+}
+function findDate(text) {
+  const ds = new Set(); const dayFirst = CFG.fields.dateDayFirst !== false;
+  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) ds.add(`${m[1]}-${m[2]}-${m[3]}`);
+  for (const m of text.matchAll(/\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b/g)) {
+    const [a, b] = [+m[1], +m[2]]; const d = dayFirst ? a : b, mo = dayFirst ? b : a;
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) ds.add(`${m[3]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+  }
+  return ds.size === 1 ? [...ds][0] : null;
+}
+
+async function decodeBarcodeBlob(blob) {
+  const Z = await zx();
+  const r = await Z.readBarcodes(blob, { formats: CFG.scan.barcodeFormats, tryHarder: true, maxNumberOfSymbols: 3 });
+  return r.map(x => x.text).filter(Boolean);
+}
+async function ocrBlob(blob) {
+  const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  const k = Math.min(1, CFG.ocr.maxImageDimension / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.3)'; g.drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+  const w = await getOcr();
+  const { data } = await w.recognize(c);
+  return data.text || '';
+}
+
+/* ----------------------------------------------------------- scan UI flow */
+let scanState = null;
+function chooser(title, values) {
+  return new Promise(res => {
+    $('#chooserTitle').textContent = title;
+    $('#chooserList').innerHTML = values.map((v, i) => `<li><button data-i="${i}">${esc(v)}</button></li>`).join('');
+    const box = $('#chooser'); box.classList.remove('hidden');
+    const done = v => { box.classList.add('hidden'); $('#chooserList').onclick = null; $('#chooserCancel').onclick = null; res(v); };
+    $('#chooserList').onclick = e => { const b = e.target.closest('button'); if (b) done(values[+b.dataset.i]); };
+    $('#chooserCancel').onclick = () => done(null);
+  });
+}
+function setField(field, value, note) {
+  const el = F[field](); el.value = field === 'vin' ? normVin(value) : field === 'plate' ? normPlate(value) : value; el.dispatchEvent(new Event('input'));
+  if (note) toast(note);
+}
+
+async function resolveValue(field, texts, fromOcr) {
+  // texts: array of strings (barcode payloads, or [ocrText])
+  let cands = [];
+  texts.forEach(t => candidates(field, t).forEach(c => !cands.includes(c) && cands.push(c)));
+  if (!cands.length && !fromOcr) { // barcode without matching pattern -> use raw payload
+    cands = texts.map(t => t.trim()).filter(Boolean);
+  }
+  if (!cands.length && fromOcr) {
+    const words = [...new Set((texts[0] || '').toUpperCase().split(/[^A-Z0-9\-/]+/).filter(w => w.length >= 4))].slice(0, 20);
+    if (!words.length) { toast('Nothing recognised - enter the value manually'); return; }
+    const pick = await chooser(`No ${LABEL[field]} pattern found - pick text`, words);
+    if (pick) setField(field, pick);
+    return;
+  }
+  let v = cands[0];
+  if (cands.length > 1) v = await chooser(`Choose ${LABEL[field]}`, cands);
+  if (v) setField(field, v, fromOcr ? 'Recognised by OCR - please check the value' : 'Code scanned');
+}
+
+async function handleImageForField(field, blob) {
+  try {
+    toast('Reading picture…', 60000);
+    let texts = [];
+    try { texts = await decodeBarcodeBlob(blob); } catch (e) { console.warn('barcode', e); }
+    if (texts.length) { hideToast(); await resolveValue(field, texts, false); return; }
+    if (!CFG.ocr.enabled) { toast('No code found'); return; }
+    toast('No code found - reading text (OCR)…', 60000);
+    const text = await ocrBlob(blob);
+    hideToast();
+    await resolveValue(field, [text], true);
+    if (field === 'serviceOrder' && !F.serviceOrderDate().value) {
+      const d = findDate(text);
+      if (d) { F.serviceOrderDate().value = d; toast('Date taken from the picture - please check it', 5000); }
+    }
+  } catch (e) { toast('Recognition failed: ' + e.message, 6000); }
+}
+
+async function startScan(field) {
+  const ov = $('#scanner'), video = $('#scanVideo'), msg = $('#scanMsg');
+  ov.classList.remove('hidden'); msg.textContent = 'Point the camera at the barcode / QR code';
+  scanState = { field, stop: false, stream: null, imgMode: null };
+  const close = () => {
+    scanState.stop = true; scanState.stream?.getTracks().forEach(t => t.stop()); video.srcObject = null; ov.classList.add('hidden');
+  };
+  scanState.close = close;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera API not available (HTTPS required)');
+    const Z = await zx();
+    scanState.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    video.srcObject = scanState.stream; await video.play();
+    const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    const tick = async () => {
+      if (scanState?.stop) return;
+      if (video.videoWidth) {
+        const k = Math.min(1, 960 / video.videoWidth); c.width = video.videoWidth * k; c.height = video.videoHeight * k;
+        g.drawImage(video, 0, 0, c.width, c.height);
+        try {
+          const r = await Z.readBarcodes(g.getImageData(0, 0, c.width, c.height), { formats: CFG.scan.barcodeFormats, tryHarder: true, maxNumberOfSymbols: 3 });
+          const texts = r.map(x => x.text).filter(Boolean);
+          if (texts.length && !scanState.stop) { const f = scanState.field; close(); navigator.vibrate?.(60); await resolveValue(f, texts, false); return; }
+        } catch (e) { console.warn(e); }
+      }
+      setTimeout(tick, CFG.scan.scanIntervalMs || 250);
+    };
+    tick();
+  } catch (e) {
+    msg.textContent = 'Live scan unavailable: ' + (e.message || e) + '. Use a picture (OCR) or type the value.';
+  }
+}
+function pickImageForScan(input) {
+  if (!scanState) return;
+  const f = scanState.field; scanState.pendingField = f; input.value = ''; input.click();
+}
+async function onScanImage(e) {
+  const file = e.target.files[0]; e.target.value = '';
+  const f = scanState?.pendingField; if (!file || !f) return;
+  scanState.close(); scanState = null;
+  await handleImageForField(f, file);
+}
+
+/* ------------------------------------------------------------------ search */
+const sq = s => s.replace(/'/g, "''");
+function buildFilter() {
+  const C = CFG.columns, parts = [];
+  const vin = normVin($('#sVin').value), plate = normPlate($('#sPlate').value), so = normSo($('#sSo').value);
+  const pre = (col, v, exactLen) => parts.push(exactLen && v.length === exactLen ? `fields/${col} eq '${sq(v)}'` : `startswith(fields/${col},'${sq(v)}')`);
+  if (vin) pre(C.vin, vin, 17);
+  if (plate) pre(C.plate, plate);
+  if (so) pre(C.serviceOrder, so);
+  const from = $('#sFrom').value, to = $('#sTo').value;
+  if (from && !to) parts.push(`fields/${C.serviceOrderDateKey} eq '${from}'`);
+  else { if (from) parts.push(`fields/${C.serviceOrderDateKey} ge '${from}'`); if (to) parts.push(`fields/${C.serviceOrderDateKey} le '${to}'`); }
+  return parts.join(' and ');
+}
+async function doSearch(e) {
+  e?.preventDefault();
+  const st = $('#searchStatus'), out = $('#results');
+  const filter = buildFilter();
+  if (!filter) { st.textContent = 'Enter at least one search criterion.'; return; }
+  if (!navigator.onLine) { st.textContent = 'Search is available only when online.'; return; }
+  if (!account) { st.textContent = 'Sign in first.'; return; }
+  st.textContent = 'Searching…'; out.innerHTML = ''; $('#searchBtn').disabled = true;
+  try {
+    const driveId = await getDriveId(), C = CFG.columns;
+    const sel = [C.vin, C.plate, C.serviceOrder, C.serviceOrderDateKey, C.uploadDate].filter(Boolean).join(',');
+    let url = `/drives/${driveId}/list/items?$expand=fields($select=${sel}),driveItem($select=id,name,webUrl,size,file)&$filter=${encodeURIComponent(filter)}&$top=${CFG.search.pageSize}`;
+    const rows = [];
+    while (url && rows.length < CFG.search.maxResults) {
+      const r = await graph(url, { headers: { Prefer: 'HonorNonIndexedQueriesWarningMayFailRandomly' } });
+      rows.push(...r.value.filter(x => x.driveItem?.file));
+      url = r['@odata.nextLink'] || '';
+    }
+    renderResults(rows.slice(0, CFG.search.maxResults), !!url);
+  } catch (ex) {
+    st.textContent = ex.isAuth ? 'Session expired - sign in again.' : isNetErr(ex) ? 'Network error.' : 'Search failed: ' + ex.message;
+  } finally { $('#searchBtn').disabled = false; }
+}
+function renderResults(rows, more) {
+  const C = CFG.columns, groups = new Map();
+  for (const r of rows) {
+    const f = r.fields || {};
+    const g = { vin: f[C.vin] || '', plate: f[C.plate] || '', so: f[C.serviceOrder] || '', date: f[C.serviceOrderDateKey] || '' };
+    const k = [g.vin, g.plate, g.so, g.date].join('|');
+    if (!groups.has(k)) groups.set(k, { ...g, files: [] });
+    groups.get(k).files.push(r.driveItem);
+  }
+  const list = [...groups.values()].sort((a, b) => b.date.localeCompare(a.date) || a.so.localeCompare(b.so));
+  $('#searchStatus').textContent = rows.length ? `${rows.length} file(s) in ${list.length} service order group(s)` + (more ? ' - more results exist, refine the search' : '') : 'No files found.';
+  const chip = (t, v, f) => v ? `<span class="chip" data-f="${f}" data-v="${esc(v)}">${t} ${esc(f === 'date' ? fmtDate(v) : v)}</span>` : '';
+  $('#results').innerHTML = list.map(g =>
+    `<div class="group"><h3>${chip('SO', g.so, 'so')}${chip('VIN', g.vin, 'vin')}${chip('Plate', g.plate, 'plate')}${chip('', g.date, 'date')}</h3><ul class="files">` +
+    g.files.sort((a, b) => a.name.localeCompare(b.name)).map(d =>
+      `<li><a href="${esc(d.webUrl)}" target="_blank" rel="noopener"><div class="ico">${fileIcon(d.file?.mimeType, d.name)}</div><div class="meta"><b>${esc(d.name)}</b><span>${fmtSize(d.size || 0)}</span></div></a></li>`).join('') +
+    '</ul></div>').join('');
+}
+
+/* ----------------------------------------------------------------- startup */
+function showTab(t) {
+  $$('.tab').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + t));
+  $$('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  if (t === 'queue') renderQueue();
+}
+function netState() {
+  const b = $('#netBadge'); const on = navigator.onLine;
+  b.textContent = on ? 'online' : 'offline'; b.className = 'badge ' + (on ? 'online' : 'offline');
+}
+
+function wire() {
+  $$('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  $('#authBtn').onclick = () => (account ? signOut() : signIn()).catch(e => toast(e.message));
+  $('#form').onsubmit = onSave;
+  $('#clearBtn').onclick = resetForm;
+  $('#vin').oninput = e => { const p = e.target.selectionStart; e.target.value = normVin(e.target.value); vinHint(); };
+  $('#plate').oninput = e => { e.target.value = e.target.value.toUpperCase(); };
+  $('#serviceOrder').oninput = e => { e.target.value = e.target.value.toUpperCase(); };
+  $$('.scanbtn').forEach(b => b.onclick = () => startScan(b.dataset.field));
+  $('#scanCancel').onclick = () => { scanState?.close(); scanState = null; };
+  $('#scanOcrCam').onclick = () => pickImageForScan($('#inOcrCamera'));
+  $('#scanOcrGal').onclick = () => pickImageForScan($('#inOcrGallery'));
+  $('#inOcrCamera').onchange = onScanImage; $('#inOcrGallery').onchange = onScanImage;
+
+  $('#btnCamera').onclick = () => $('#inCamera').click();
+  $('#btnGallery').onclick = () => $('#inGallery').click();
+  $('#btnFiles').onclick = () => $('#inFiles').click();
+  $('#inCamera').onchange = async e => { await addFiles([...e.target.files], true); e.target.value = ''; };
+  $('#inGallery').onchange = async e => { await addFiles([...e.target.files]); e.target.value = ''; };
+  $('#inFiles').onchange = async e => { await addFiles([...e.target.files]); e.target.value = ''; };
+  $('#pending').onclick = e => { const li = e.target.closest('li'); if (e.target.closest('[data-act=rm]') && li) { const [p] = pending.splice(+li.dataset.i, 1); p.url && URL.revokeObjectURL(p.url); renderPending(); } };
+
+  $('#queueList').onclick = async e => {
+    const li = e.target.closest('li'), act = e.target.closest('button')?.dataset.act; if (!li || !act) return;
+    const id = +li.dataset.id;
+    if (act === 'del') { if (confirm('Remove this file from the upload queue? It will NOT be uploaded.')) { await DB.del(id); renderQueue(); } }
+    if (act === 'retry') { const it = (await DB.all()).find(x => x.id === id); if (it) { it.retry = true; it.status = 'pending'; await DB.put(it); processQueue(); } }
+  };
+  $('#uploadNowBtn').onclick = async () => {
+    for (const it of await DB.all()) if (it.status === 'error') { it.retry = true; it.status = 'pending'; await DB.put(it); }
+    if (!account && msalApp) return signIn();
+    processQueue();
+  };
+
+  $('#searchForm').onsubmit = doSearch;
+  $('#searchClear').onclick = () => { $('#searchForm').reset(); $('#results').innerHTML = ''; $('#searchStatus').textContent = ''; };
+  $('#results').onclick = e => {
+    const c = e.target.closest('.chip'); if (!c) return;
+    $('#searchForm').reset(); const v = c.dataset.v;
+    ({ so: () => $('#sSo').value = v, vin: () => $('#sVin').value = v, plate: () => $('#sPlate').value = v, date: () => $('#sFrom').value = v })[c.dataset.f]();
+    doSearch();
+  };
+  window.addEventListener('online', () => { netState(); processQueue(); });
+  window.addEventListener('offline', netState);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) processQueue(); });
+}
+
+async function main() {
+  netState();
+  try { CFG = await loadConfig(); } catch (e) { banner('Cannot load config.jsonc: ' + e.message); return; }
+  document.title = CFG.ui.appTitle; $('#appTitle').textContent = CFG.ui.appTitle;
+  $('meta[name=theme-color]').content = CFG.ui.themeColor;
+  $('#inFiles').accept = CFG.files.accept || '*/*';
+  $('#uploadDateView').value = fmtDate(ymd());
+  wire(); renderPending();
+  navigator.storage?.persist?.();
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(reg => {
+      if (navigator.onLine) reg.active?.postMessage('warm-offline');
+    }).catch(console.warn);
+  }
+  await initAuth();
+  await renderQueue();
+  if (CFG.offline.autoUploadOnStart) processQueue();
+}
+main();

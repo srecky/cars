@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Car Files</title>
+<meta name="theme-color" content="#0b5cad">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Car Files">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1 id="appTitle">Car Files</h1>
+  <span id="netBadge" class="badge">…</span>
+  <button id="authBtn" class="ghost">Sign in</button>
+</header>
+<div id="banner" class="banner hidden"></div>
+
+<main>
+  <!-- ========== UPLOAD ========== -->
+  <section id="tab-upload" class="tab">
+    <form id="form" autocomplete="off">
+      <label>VIN
+        <div class="row">
+          <input id="vin" maxlength="17" autocapitalize="characters" spellcheck="false" inputmode="text">
+          <button type="button" class="scanbtn" data-field="vin" title="Scan barcode / QR / OCR">⌖ Scan</button>
+        </div>
+        <small id="vinHint" class="hint"></small>
+      </label>
+      <label>Car plate
+        <div class="row">
+          <input id="plate" maxlength="15" autocapitalize="characters" spellcheck="false">
+          <button type="button" class="scanbtn" data-field="plate">⌖ Scan</button>
+        </div>
+      </label>
+      <label>Service order number
+        <div class="row">
+          <input id="serviceOrder" maxlength="40" autocapitalize="characters" spellcheck="false">
+          <button type="button" class="scanbtn" data-field="serviceOrder">⌖ Scan</button>
+        </div>
+      </label>
+      <div class="two">
+        <label>Service order date
+          <input id="serviceOrderDate" type="date">
+        </label>
+        <label>Storage date
+          <input id="uploadDateView" type="text" readonly tabindex="-1">
+        </label>
+      </div>
+
+      <h2>Files</h2>
+      <div class="filebtns">
+        <button type="button" id="btnCamera">📷 Take photo</button>
+        <button type="button" id="btnGallery">🖼 Gallery</button>
+        <button type="button" id="btnFiles">📎 Files</button>
+      </div>
+      <ul id="pending" class="files"></ul>
+      <p id="pendingEmpty" class="muted">No files added yet.</p>
+
+      <div id="formError" class="error hidden"></div>
+      <div class="row">
+        <button type="submit" id="saveBtn" class="primary">Save &amp; upload</button>
+        <button type="button" id="clearBtn" class="ghost">Clear</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- ========== QUEUE ========== -->
+  <section id="tab-queue" class="tab hidden">
+    <div class="row">
+      <button id="uploadNowBtn" class="primary">Upload now</button>
+      <span id="queueInfo" class="muted"></span>
+    </div>
+    <ul id="queueList" class="files"></ul>
+    <p id="queueEmpty" class="muted">Nothing waiting for upload.</p>
+  </section>
+
+  <!-- ========== SEARCH ========== -->
+  <section id="tab-search" class="tab hidden">
+    <form id="searchForm" autocomplete="off">
+      <label>VIN <input id="sVin" autocapitalize="characters" spellcheck="false"></label>
+      <label>Car plate <input id="sPlate" autocapitalize="characters" spellcheck="false"></label>
+      <label>Service order number <input id="sSo" autocapitalize="characters" spellcheck="false"></label>
+      <div class="two">
+        <label>Service order date <input id="sFrom" type="date"></label>
+        <label>to (optional, range) <input id="sTo" type="date"></label>
+      </div>
+      <small class="hint">Text fields match the beginning of the value. Fill any combination.</small>
+      <div class="row">
+        <button type="submit" class="primary" id="searchBtn">Search</button>
+        <button type="button" id="searchClear" class="ghost">Clear</button>
+      </div>
+    </form>
+    <div id="searchStatus" class="muted"></div>
+    <div id="results"></div>
+  </section>
+</main>
+
+<nav>
+  <button data-tab="upload" class="active">⬆ Upload</button>
+  <button data-tab="queue">⏳ Queue <span id="queueCount" class="count hidden">0</span></button>
+  <button data-tab="search">🔍 Search</button>
+</nav>
+
+<!-- hidden file inputs -->
+<input type="file" id="inCamera" accept="image/*" capture="environment" class="hidden">
+<input type="file" id="inGallery" accept="image/*" multiple class="hidden">
+<input type="file" id="inFiles" multiple class="hidden">
+<input type="file" id="inOcrCamera" accept="image/*" capture="environment" class="hidden">
+<input type="file" id="inOcrGallery" accept="image/*" class="hidden">
+
+<!-- scanner overlay -->
+<div id="scanner" class="overlay hidden">
+  <video id="scanVideo" playsinline muted></video>
+  <div class="scanframe"></div>
+  <div id="scanMsg" class="scanmsg"></div>
+  <div class="scanbar">
+    <button id="scanOcrCam">📷 Photo → OCR</button>
+    <button id="scanOcrGal">🖼 Picture → OCR</button>
+    <button id="scanCancel" class="ghost">✕ Cancel</button>
+  </div>
+</div>
+
+<!-- candidate chooser -->
+<div id="chooser" class="overlay hidden">
+  <div class="sheet">
+    <h3 id="chooserTitle">Choose value</h3>
+    <ul id="chooserList"></ul>
+    <button id="chooserCancel" class="ghost">Cancel</button>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>

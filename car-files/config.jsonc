@@ -57,7 +57,8 @@
   // on every online start and keeps a copy for offline use. "values" below is used for provisioning the column
   // initially and as a fallback when SharePoint has not been read yet.
   "fileTypes": {
-    "values": ["Photo - vehicle", "Photo - damage", "Service order", "Diagnostic report", "Invoice", "Other document"],
+    "values": ["Photo - vehicle", "Photo - damage", "Service order", "Diagnostic report", "Invoice", "Other document", "General"],
+    "fallback": "General",                    // used when a file's type no longer exists in SharePoint (keep this choice in the column!)
     "required": true,
     "defaultForImage": "Photo - vehicle",     // preselected for pictures ("" = none)
     "defaultForOther": "Other document"       // preselected for PDF, docx, ... ("" = none)

@@ -211,7 +211,11 @@ async function setFields(driveId, itemId, it, uploadDate) {
   put(C.fileType, it.fileType);
   for (let i = 0; i < 6; i++) { // list item may need a moment after upload
     try { return await graph(`/drives/${driveId}/items/${itemId}/listItem/fields`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(f) }); }
-    catch (e) { if (e.status === 404 && i < 5) { await sleep(1500); continue; } throw e; }
+    catch (e) {
+      if (e.status === 404 && i < 5) { await sleep(1500); continue; }
+      if (e.status === 400 && f[C.fileType] && f[C.fileType] !== FALLBACK()) { it.fileType = f[C.fileType] = FALLBACK(); continue; } // type rejected by SharePoint -> General
+      throw e;
+    }
   }
 }
 
@@ -223,6 +227,7 @@ async function processQueue() {
   uploading = true; banner('');
   let stop = false, done = 0;
   try {
+    await refreshFileTypes();
     const items = (await DB.all()).sort((a, b) => a.id - b.id);
     for (const it of items) {
       if (stop) break;
@@ -230,6 +235,7 @@ async function processQueue() {
       it.status = 'uploading'; it.error = ''; it.retry = false; await DB.put(it); await renderQueue();
       try {
         const driveId = await getDriveId();
+        if (!it.fileType || (typesFromSP && !FT().values.includes(it.fileType))) { it.fileType = FALLBACK(); await DB.put(it); } // type no longer exists in SharePoint
         const uploadDate = CFG.storage.uploadDateSource === 'capture' ? it.captureDate : ymd();
         if (!it.driveItemId) {
           const di = await putFile(driveId, targetPath(it, uploadDate), it);
@@ -271,7 +277,7 @@ async function renderQueue() {
 const TYPES_KEY = 'cf_filetypes';
 function applyTypes(values) {
   if (!values?.length) return;
-  CFG.fileTypes.values = values;
+  CFG.fileTypes.values = withFallback(values);
   const bs = $('#batchType').value, ss = $('#sType').value;
   $('#batchType').innerHTML = typeOptions(bs, '- choose -'); $('#sType').innerHTML = typeOptions(ss, 'Any');
   renderPending();
@@ -283,7 +289,7 @@ async function refreshFileTypes() {
     const r = await graph(`/drives/${driveId}/list/columns?$select=name,choice`);
     const col = r.value.find(c => c.name === CFG.columns.fileType);
     const vals = col?.choice?.choices;
-    if (vals?.length) { localStorage.setItem(TYPES_KEY, JSON.stringify(vals)); applyTypes(vals); }
+    if (vals?.length) { localStorage.setItem(TYPES_KEY, JSON.stringify(vals)); applyTypes(vals); typesFromSP = true; }
   } catch (e) { console.warn('file types not refreshed', e.message); }
 }
 
@@ -291,6 +297,9 @@ async function refreshFileTypes() {
 let pending = []; // {blob,name,type,url,fileType}
 let batchDefault = '';
 const FT = () => CFG.fileTypes || { values: [] };
+const FALLBACK = () => FT().fallback || 'General';
+const withFallback = v => (v.includes(FALLBACK()) ? v : [...v, FALLBACK()]);
+let typesFromSP = false; // true once the list was really read from SharePoint
 function defaultType(mime, name) {
   if (batchDefault) return batchDefault;
   const isImg = /^image\//.test(mime || '') || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(name || '');
@@ -684,7 +693,7 @@ async function main() {
   try { CFG = await loadConfig(); } catch (e) { banner('Cannot load config.jsonc: ' + e.message); return; }
   document.title = CFG.ui.appTitle; $('#appTitle').textContent = CFG.ui.appTitle;
   $('meta[name=theme-color]').content = CFG.ui.themeColor;
-  try { const t = JSON.parse(localStorage.getItem(TYPES_KEY) || 'null'); if (t?.length) CFG.fileTypes.values = t; } catch { /* ignore */ }
+  try { const t = JSON.parse(localStorage.getItem(TYPES_KEY) || 'null'); if (t?.length) { CFG.fileTypes.values = withFallback(t); typesFromSP = true; } else CFG.fileTypes.values = withFallback(CFG.fileTypes.values); } catch { /* ignore */ }
   $('#inFiles').accept = CFG.files.accept || '*/*';
   $('#uploadDateView').value = fmtDate(ymd());
   wire(); renderPending();

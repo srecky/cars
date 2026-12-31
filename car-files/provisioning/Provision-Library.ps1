@@ -34,7 +34,8 @@ Add-Col $c.uploadDate          'Storage date'              'DateTime' 'Format="D
 
 # file type: choice column, values from config.fileTypes.values
 if (-not (Get-PnPField -List $list -Identity $c.fileType -ErrorAction SilentlyContinue)) {
-  $choices = ($cfg.fileTypes.values | ForEach-Object { '<CHOICE>' + [System.Security.SecurityElement]::Escape($_) + '</CHOICE>' }) -join ''
+  $vals = @($cfg.fileTypes.values); if ($vals -notcontains $cfg.fileTypes.fallback) { $vals += $cfg.fileTypes.fallback }
+  $choices = ($vals | ForEach-Object { '<CHOICE>' + [System.Security.SecurityElement]::Escape($_) + '</CHOICE>' }) -join ''
   $xml = "<Field Type=`"Choice`" Name=`"$($c.fileType)`" StaticName=`"$($c.fileType)`" DisplayName=`"File type`" Format=`"Dropdown`" Indexed=`"TRUE`"><CHOICES>$choices</CHOICES></Field>"
   Add-PnPFieldFromXml -List $list -FieldXml $xml | Out-Null
   Write-Host "created: $($c.fileType)"

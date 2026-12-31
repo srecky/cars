@@ -35,7 +35,7 @@ barcode formats, offline retry, search limits, locale/title/colour. Changes are 
 * **Fields** VIN, plate, service order no., service-order date – always editable. *Scan* opens the live camera
   (barcode/QR); if there is no code → *Photo → OCR* / *Picture → OCR* (camera or gallery). OCR candidates are offered for
   selection; a date found on the order picture pre-fills the date (check it).
-* **File type**: every file has exactly one type (choice column `FileType`, managed in SharePoint: library settings → column *File type* → choices; the app reads them on each online start and caches them for offline; `config.jsonc` → `fileTypes.values` is only the initial/fallback list). Preselected from the file kind, changeable per file or for all files at once; searchable and shown in results.
+* **File type**: every file has exactly one type (choice column `FileType`, managed in SharePoint: library settings → column *File type* → choices; the app reads them on each online start and caches them for offline; `config.jsonc` → `fileTypes.values` is only the initial/fallback list). Keep the choice **General** (`fileTypes.fallback`) in the column: a file whose type no longer exists in SharePoint is stored as General). Preselected from the file kind, changeable per file or for all files at once; searchable and shown in results.
 * **Storage date** = system date (date only), written to the `UploadDate` column (`storage.uploadDateSource`: day of upload or day of capture).
 * **Storage layout** (defaults): `CarFiles/<VIN>/<ServiceOrder>/<SODate>_<Plate>_<SO>_<capture time>_<nn>.<ext>` plus metadata columns
   on every file → findable via folders, file names, library views/filters and the app search.
